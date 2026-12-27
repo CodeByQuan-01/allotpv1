@@ -1,0 +1,40 @@
+import type { Metadata } from "next";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { SignInForm } from "@/components/auth/sign-in-form";
+
+export const metadata: Metadata = {
+  title: "Sign in — AllOTP",
+};
+
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const rawCallback = params.callbackURL;
+  const callbackURL =
+    typeof rawCallback === "string" && rawCallback.startsWith("/")
+      ? rawCallback
+      : undefined;
+
+  return (
+    <AuthShell
+      title="Welcome back"
+      description="Sign in to check your balance and orders."
+      footer={
+        <>
+          New to AllOTP?{" "}
+          <a href="/sign-up" className="underline hover:text-foreground">
+            Create an account
+          </a>
+        </>
+      }
+    >
+      <SignInForm
+        siteKey={process.env.TURNSTILE_SITE_KEY ?? ""}
+        callbackURL={callbackURL}
+      />
+    </AuthShell>
+  );
+}

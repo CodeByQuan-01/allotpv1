@@ -1,0 +1,13 @@
+{
+  "name": "@allotp/worker",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "node --import tsx src/main.ts"
+  },
+  "dependencies": {
+    "@allotp/db": "workspace:*",
+    "@allotp/providers": "workspace:*"
+  }
+}

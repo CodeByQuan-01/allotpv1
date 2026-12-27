@@ -1,0 +1,89 @@
+import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins/admin";
+import { twoFactor } from "better-auth/plugins/two-factor";
+import { captcha } from "better-auth/plugins/captcha";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { db, schema } from "@allotp/db";
+
+export const auth = betterAuth({
+  baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+  secret: process.env.BETTER_AUTH_SECRET!,
+  // Only these origins may initiate/call auth (CSRF + credential-leak defense).
+  // Add the dedicated Name.com domain here at public launch.
+  trustedOrigins: [
+    "http://localhost:3000",
+    "https://allotp.codebyquan.me",
+  ],
+  // Rate limiting: enabled in ALL environments (default is prod-only).
+  // Memory storage is fine for the single Azure VM; move to Redis/secondary
+  // storage if we ever run multiple web instances.
+  rateLimit: {
+    enabled: true,
+    window: 60, // seconds
+    max: 100, // global default: 100 req/min
+    storage: "memory",
+    customRules: {
+      // Brute-force protection on credential endpoints
+      "/sign-in/*": { window: 60, max: 10 },
+      "/sign-up/*": { window: 60, max: 5 },
+      "/request-password-reset": { window: 60, max: 3 },
+      "/two-factor/*": { window: 60, max: 10 },
+    },
+  },
+  database: drizzleAdapter(db, {
+    provider: "pg",
+    schema: {
+      user: schema.user,
+      session: schema.session,
+      account: schema.account,
+      verification: schema.verification,
+      twoFactor: schema.twoFactor,
+      twoFactorBackupCodes: schema.twoFactorBackupCodes,
+    },
+  }),
+  emailAndPassword: {
+    enabled: true,
+    requireEmailVerification: true,
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    expiresIn: 60 * 60 * 1000, // 1 hour
+    sendVerificationEmail: async ({ user, url, token }) => {
+      // Dev: log the verification URL to the server console.
+      // Wire up Mailpit SMTP (localhost:1025) or a real provider before launch.
+      console.log("\n[Better Auth] Email verification:\n", {
+        to: user.email,
+        token,
+        url,
+      });
+    },
+  },
+  plugins: [
+    admin({
+      defaultRole: "user",
+    }),
+    // 2FA is OPTIONAL for regular customers. The plugin only provides the
+    // capability (enable/disable/verify endpoints); `twoFactorEnabled` starts
+    // false and there is no "force for all users" option. It is MANDATORY only
+    // for Overwatch admins (role ∈ support/finance/owner), enforced by the
+    // admin gate (requireOverwatchRole) on every /overwatch/* page + API route
+    // — NOT by this plugin. Regular users sign up / sign in with email +
+    // password (+ Turnstile) and may optionally enable 2FA from account settings.
+    twoFactor({
+      issuer: "AllOTP",
+      // Recovery/backup codes for Overwatch staff — stored ENCRYPTED (docs §5:
+      // "encrypted backup recovery codes for Overwatch 2FA"). 10 codes, 10 chars.
+      backupCodeOptions: {
+        amount: 10,
+        length: 10,
+        storeBackupCodes: "encrypted",
+      },
+    }),
+    captcha({
+      provider: "cloudflare-turnstile",
+      secretKey: process.env.TURNSTILE_SECRET_KEY!,
+    }),
+  ],
+});
+
+export type Session = typeof auth.$Infer.Session;

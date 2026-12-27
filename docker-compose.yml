@@ -1,0 +1,82 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: allotp
+      POSTGRES_PASSWORD: allotp
+      POSTGRES_DB: allotp
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U allotp -d allotp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+
+  # --- Phase 4: Mock OTP providers (PROVIDER_MODE_*=mock routes here) ---
+  mock-herosms:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./mocks/herosms:/app
+    command: node server.mjs 9101
+    ports:
+      - "9101:9101"
+
+  mock-tigersms:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./mocks/tigersms:/app
+    command: node server.mjs 9102
+    ports:
+      - "9102:9102"
+
+  mock-smspool:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./mocks/smspool:/app
+    command: node server.mjs 9103
+    ports:
+      - "9103:9103"
+
+  # --- Phase 5: Mock SMM panels (same v2 protocol, two instances) ---
+  mock-smm-jap:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./mocks/smm-v2:/app
+    command: node server.mjs 9104
+    ports:
+      - "9104:9104"
+
+  mock-smm-morethanpanel:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./mocks/smm-v2:/app
+    command: node server.mjs 9105
+    ports:
+      - "9105:9105"
+
+volumes:
+  pgdata:

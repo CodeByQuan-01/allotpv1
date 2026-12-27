@@ -1,0 +1,304 @@
+import {
+  pgTable,
+  uuid,
+  text,
+  bigint,
+  timestamp,
+  integer,
+  boolean,
+  jsonb,
+} from "drizzle-orm/pg-core";
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name"),
+  email: text("email").unique(),
+  emailVerified: timestamp("emailVerified", { mode: "date" }),
+  image: text("image"),
+  password: text("password"),
+  role: text("role").default("user").notNull(), // user | support | finance | owner
+  twoFactorEnabled: boolean("twoFactorEnabled").default(false).notNull(),
+  twoFactorSecret: text("twoFactorSecret"),
+  createdAt: timestamp("createdAt", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updatedAt", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const session = pgTable("session", {
+  id: text("id").primaryKey(),
+  userId: text("userId")
+    .notNull()
+    .references(() => user.id),
+  expiresAt: timestamp("expiresAt", { mode: "date" }).notNull(),
+  token: text("token").notNull().unique(),
+  ipAddress: text("ipAddress"),
+  userAgent: text("userAgent"),
+  activeOrganizationId: text("activeOrganizationId"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+});
+
+export const account = pgTable("account", {
+  id: text("id").primaryKey(),
+  userId: text("userId")
+    .notNull()
+    .references(() => user.id),
+  accountId: text("accountId").notNull(),
+  providerId: text("providerId").notNull(),
+  accessToken: text("accessToken"),
+  refreshToken: text("refreshToken"),
+  accessTokenExpiresAt: timestamp("accessTokenExpiresAt", { mode: "date" }),
+  refreshTokenExpiresAt: timestamp("refreshTokenExpiresAt", {
+    mode: "date",
+  }),
+  scope: text("scope"),
+  idToken: text("idToken"),
+  password: text("password"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+});
+
+export const verification = pgTable("verification", {
+  id: text("id").primaryKey(),
+  userId: text("userId").references(() => user.id),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expiresAt", { mode: "date" }).notNull(),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+});
+
+export const twoFactor = pgTable("twoFactor", {
+  id: text("id").primaryKey(),
+  userId: text("userId")
+    .notNull()
+    .references(() => user.id),
+  secret: text("secret").notNull(),
+  backupCodes: text("backupCodes").notNull(), // JSON array string
+  verified: boolean("verified").default(true).notNull(),
+  failedVerificationCount: integer("failedVerificationCount").default(0).notNull(),
+  lockedUntil: timestamp("lockedUntil", { mode: "date" }),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+});
+
+export const twoFactorBackupCodes = pgTable("twoFactorBackupCodes", {
+  id: text("id").primaryKey(),
+  userId: text("userId")
+    .notNull()
+    .references(() => user.id),
+  code: text("code").notNull(),
+  used: boolean("used").default(false).notNull(),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+});
+
+export const wallets = pgTable("wallets", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .unique()
+    .references(() => user.id),
+  availableKobo: bigint("available_kobo", { mode: "bigint" })
+    .notNull()
+    .default(0n),
+  heldKobo: bigint("held_kobo", { mode: "bigint" })
+    .notNull()
+    .default(0n),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const ledgerEntries = pgTable("ledger_entries", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  walletId: uuid("wallet_id")
+    .notNull()
+    .references(() => wallets.id),
+  type: text("type").notNull(), // deposit | hold | capture | release | refund | adjustment
+  amountKobo: bigint("amount_kobo", { mode: "bigint" }).notNull(),
+  reasonCode: text("reason_code"), // no_sms_received | otp_expired | user_canceled | provider_error | out_of_stock | price_guard_exceeded | smm_canceled | smm_partial | admin_manual_refund
+  referenceId: text("reference_id"), // order id / deposit id
+  referenceType: text("reference_type"), // order | deposit | refund | adjustment
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const orders = pgTable("orders", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id").notNull(),
+  status: text("status").notNull().default("pending"), // pending | canceling | received | captured | released | refunded | expired | cancelled | needs_reconcile
+  // Pricing snapshot (never mutated after creation)
+  upstreamCurrency: text("upstream_currency").notNull().default("usd"),
+  upstreamCostMinor: bigint("upstream_cost_minor", { mode: "bigint" }).notNull(),
+  fxRateMicroNgN: bigint("fx_rate_micro_ngn", { mode: "bigint" }).notNull(),
+  spreadBps: integer("spread_bps").notNull().default(1200),
+  pricingTier: text("pricing_tier").notNull(), // standard | premium | override
+  pricingRuleId: text("pricing_rule_id").references(() => pricingRules.id),
+  flatFeeKobo: bigint("flat_fee_kobo", { mode: "bigint" }).notNull(),
+  markupBps: integer("markup_bps").notNull(),
+  landedCostKobo: bigint("landed_cost_kobo", { mode: "bigint" }).notNull(),
+  chargedKobo: bigint("charged_kobo", { mode: "bigint" }).notNull(),
+  // Upstream provider tracking (Phase 4)
+  upstreamProvider: text("upstream_provider"), // herosms | tigersms | smspool
+  upstreamOrderId: text("upstream_order_id"),
+  phoneNumber: text("phone_number"), // masked/purged after 30-day retention TTL
+  otpCode: text("otp_code"), // masked/purged after 30-day retention TTL
+  reasonCode: text("reason_code"), // no_sms_received | otp_expired | user_canceled | provider_error | out_of_stock | price_guard_exceeded | ...
+  needsReconcile: boolean("needs_reconcile").notNull().default(false),
+  dispatchedAt: timestamp("dispatched_at", { mode: "date" }),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const providerBalances = pgTable("provider_balances", {
+  provider: text("provider").primaryKey(), // herosms | tigersms | smspool | jap | morethanpanel
+  currency: text("currency").notNull(), // usd
+  balanceMinor: bigint("balance_minor", { mode: "bigint" }).notNull(), // integer cents for OTP; micro-USD (1e6) for SMM
+  fetchedAt: timestamp("fetched_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const providerCircuits = pgTable("provider_circuits", {
+  provider: text("provider").primaryKey(), // herosms | tigersms | smspool | jap | morethanpanel
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  cooldownUntil: timestamp("cooldown_until", { mode: "date" }),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+// --- Phase 5: SMM ---
+
+export const smmServices = pgTable("smm_services", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  category: text("category").notNull(), // e.g. "instagram_followers"
+  metric: text("metric").notNull(), // e.g. "followers", "likes"
+  serviceName: text("service_name").notNull(),
+  type: text("type").notNull().default("Default"), // restrict v1 to "Default"
+  japServiceId: integer("jap_service_id"), // JAP (SMM-A) numeric service ID
+  moreThanPanelServiceId: integer("morethanpanel_service_id"), // MoreThanPanel (SMM-B)
+  min: integer("min"),
+  max: integer("max"),
+  refill: boolean("refill").notNull().default(false),
+  cancel: boolean("cancel").notNull().default(false),
+  rateMicroUsd: bigint("rate_micro_usd", { mode: "bigint" }), // rate per 1,000 units (micro-USD)
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const smmOrders = pgTable("smm_orders", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id),
+  status: text("status").notNull().default("pending"), // pending | in_progress | processing | completed | partial | canceled | needs_reconcile
+  provider: text("provider"), // jap | morethanpanel (internal, never shown to customer)
+  serviceId: integer("service_id"), // provider-specific numeric service ID
+  upstreamOrderId: bigint("upstream_order_id", { mode: "bigint" }), // panel's numeric order ID (action=add → { order })
+  smmServiceId: uuid("smm_service_id").references(() => smmServices.id),
+  metric: text("metric").notNull(),
+  link: text("link").notNull(), // raw target URL
+  linkNormalized: text("link_normalized").notNull(), // normalized URL for overlap checks
+  quantity: bigint("quantity", { mode: "bigint" }).notNull(),
+  // Upstream cost (micro-USD, 1e6 integer scale — never floats)
+  rateMicroUsd: bigint("rate_micro_usd", { mode: "bigint" }).notNull(),
+  chargeMicroUsd: bigint("charge_micro_usd", { mode: "bigint" }),
+  startCount: bigint("start_count", { mode: "bigint" }),
+  remains: bigint("remains", { mode: "bigint" }),
+  // Customer pricing snapshot (integer kobo, never mutated after creation)
+  upstreamCurrency: text("upstream_currency").notNull().default("usd"),
+  fxRateMicroNgN: bigint("fx_rate_micro_ngn", { mode: "bigint" }).notNull(),
+  spreadBps: integer("spread_bps").notNull().default(1200),
+  pricingTier: text("pricing_tier").notNull(),
+  pricingRuleId: text("pricing_rule_id").references(() => pricingRules.id),
+  flatFeeKobo: bigint("flat_fee_kobo", { mode: "bigint" }).notNull(),
+  markupBps: integer("markup_bps").notNull(),
+  landedCostKobo: bigint("landed_cost_kobo", { mode: "bigint" }).notNull(),
+  chargedKobo: bigint("charged_kobo", { mode: "bigint" }).notNull(),
+  // Refund / reconciliation
+  reasonCode: text("reason_code"), // smm_canceled | smm_partial | ...
+  needsReconcile: boolean("needs_reconcile").notNull().default(false),
+  refundedKobo: bigint("refunded_kobo", { mode: "bigint" }),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const failoverAuditEvents = pgTable("failover_audit_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  orderId: uuid("order_id"),
+  fromProvider: text("from_provider").notNull(),
+  toProvider: text("to_provider").notNull(),
+  reason: text("reason").notNull(), // insufficient_balance | circuit_breaker_cooldown | stale_balance | pre_order_refusal
+  detail: jsonb("detail"),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const pricingRules = pgTable("pricing_rules", {
+  id: text("id").primaryKey(),
+  category: text("category").notNull(), // otp | rental | smm
+  tier: text("tier").notNull(), // standard | premium
+  serviceKey: text("service_key"),
+  countryCode: text("country_code"),
+  flatFeeKobo: bigint("flat_fee_kobo", { mode: "bigint" }).notNull(),
+  markupBps: integer("markup_bps").notNull(),
+  roundingStepKobo: bigint("rounding_step_kobo", { mode: "bigint" }).notNull(),
+  fixedOverrideKobo: bigint("fixed_override_kobo", { mode: "bigint" }),
+  isActive: integer("is_active").notNull().default(1),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const idempotencyKeys = pgTable("idempotency_keys", {
+  key: text("key").primaryKey(),
+  provider: text("provider").notNull(),
+  eventId: text("event_id").notNull(),
+  status: text("status").notNull().default("pending"), // pending | processed | failed
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  processedAt: timestamp("processed_at", { mode: "date" }),
+});
+
+export const deposits = pgTable("deposits", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("userId")
+    .notNull()
+    .references(() => user.id),
+  amountKobo: bigint("amountKobo", { mode: "bigint" }).notNull(),
+  status: text("status").notNull().default("pending"), // pending | succeeded | failed | expired | underpaid
+  bachsCheckoutId: text("bachsCheckoutId"), // Bachs checkout session ID
+  bachsEventId: text("bachsEventId"), // Last processed event ID (evt_...)
+  gatewayFeeKobo: bigint("gatewayFeeKobo", { mode: "bigint" }), // Fee reported by Bachs in webhook
+  paymentMethodType: text("paymentMethodType"), // NGN_BANK_TRANSFER | NGN_OPAY
+  createdAt: timestamp("createdAt", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updatedAt", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  expiresAt: timestamp("expiresAt", { mode: "date" }), // Checkout expiry (30 min from creation)
+});

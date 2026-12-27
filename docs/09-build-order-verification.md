@@ -1,0 +1,19 @@
+## 7. Build Order & Verification Rule
+
+
+**Mandatory Phase Gate — Dual Acknowledgment (AI + Owner):** Work strictly one phase at a time. **NEVER advance to the next phase** until **BOTH** sides acknowledge the current phase works, in this exact order:
+1. **AI Verification & Sign-Off:** Run all automated tests, builds, migrations, and smoke checks for the current phase; show concrete proof/evidence (commands executed, passing output, curl/test results, and any caveats); and explicitly state: **"Phase N verified — ready for owner sign-off."**
+2. **Owner Explicit Confirmation:** Quan reviews/tests the phase and explicitly replies confirming it works (e.g., **"Phase N works, proceed"** / **"approved"**). Silence, partial checks, failing tests, or an unconfirmed "keep going" do **NOT** satisfy the gate. If anything fails or is incomplete, stay in the current phase and fix it first.
+*(Phases 1–5 run 100% locally / in Codespaces with `docker compose up` + `bachs listen` — no Azure VM required until public HTTPS webhooks and staging.)*
+
+1. **Phase 1:** Compose (`db`, `redis`, `mailpit`), Drizzle schema (incl. `pricing_rules` table seeded with all 6 `standard`/`premium` default rows across `otp`, `rental`, and `smm`, plus order pricing snapshot columns), append-only kobo ledger + passing **concurrent double-spend** and **duplicate-webhook** tests.
+2. **Phase 2:** Better Auth (Email+Password, Turnstile dev keys, `admin` + `twoFactor` plugins), `/terms`, `/acceptable-use`.
+
+3. **Phase 3:** Bachs sandbox checkout (`payment_method_types: ["NGN_BANK_TRANSFER", "NGN_OPAY"]`, `expires_in_minutes: 30`, zero card code paths, merchant-absorbs-fee mode, exact reported fee saved in `gateway_fee_kobo`), raw-body `X-Bachs-Signature-V2` verifier, `reconcile-deposits`.
+4. **Phase 4:** OTP adapters (mock-herosms, mock-tigersms, mock-smspool → live small-budget tests), 3-tier waterfall routing (OTP-A → OTP-B → OTP-C), circuit breaker, webhooks (incl. opt-in SMSPool `order.status`, 15/45/90s retry handling) + batch polling fallback (`/request/active` for SMSPool), SMSPool `response=v2` + `Idempotency-Key` + `action: refunded|archived` cancel check, typed error handling, auto-refunds. (Follow-up Phase 4b: `RentProvider` with SMSPool as primary rental provider via `rental.sms` + `rental.expiring` webhooks, per-product `is_refundable`/`refund_within`/`refund_min_days` enforcement, 3s rental polling cache, local OTP extraction from `full_sms`, `Idempotency-Key` on `/purchase/rental`, optional HeroSMS `getRentNumber` backup, append-only `rental_messages` inbox, and prepaid extensions. Phase 4c: `EmailOtpProvider` for temporary emails once a dedicated temp-mail provider is selected — HeroSMS does not offer mails.)
+5. **Phase 5:** SMM adapters (`mock-smm-v2` mirroring JAP & MoreThanPanel messy shapes → live minimum-quantity tests for `SMM-A` JAP & `SMM-B` MoreThanPanel), per-provider service ID mapping, micro-USD precision, mixed-type Zod schemas, HTTP 200 `error` checks, strict `https://` + platform/overlap checks, sequential 100-ID batch `orders=` polling (~1s spacing), `Canceled`/plural `cancel` handling, `needs_reconcile` timeout safety, partial refund math.
+
+6. **Phase 6:** Overwatch core (`Live strip`, `Refunds & Failed Orders`, `Solvency` incl. Withdrawable Net Profit net of `gateway_fee_kobo` & payout fees vs. User Liability, `FX & Repricing` with `spread_bps`, `manual_override_micro_ngn`, `standard`/`premium` tier controls for `flat_fee_kobo`/`markup_bps`/`rounding_step_kobo`, per-service overrides, 83% cost guard indicator, and a live preview calculator for `$0.20`/$0.50`/$1.00`/$5.00`, `Provider Toggles`, `Audit Log`).
+7. **Phase 7:** Storefront UI (Phosphor + shadcn/ui), Sentry Education, 2-tier WhatsApp/Telegram alerts, nightly `pg_dump` backup script.
+```
+
