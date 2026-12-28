@@ -32,10 +32,15 @@ export function ForgotPasswordForm({ siteKey }: { siteKey: string }) {
     }
 
     setLoading(true);
-    // No redirectTo: the reset email links to <site>/reset-password/<token>,
-    // which is our own page (it posts the new password + token to the API).
+    // Better Auth builds the reset link as
+    //   <baseURL>/reset-password/<token>?callbackURL=<redirectTo>
+    // (an API route that validates the token, then redirects the browser to
+    // <redirectTo>?token=<token> — or ?error=INVALID_TOKEN when invalid).
+    // So we point redirectTo at our /reset-password page, which reads the
+    // token from the query string.
     const { error: err } = await authClient.requestPasswordReset({
       email: email.trim(),
+      redirectTo: `${window.location.origin}/reset-password`,
       fetchOptions: {
         headers: { "x-captcha-response": token },
       },

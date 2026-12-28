@@ -1,7 +1,9 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
-/node_modules
+# NOTE: no leading slash — pnpm workspaces create node_modules in every
+# package (packages/db, packages/providers, apps/worker), so ignore at any depth.
+node_modules
 /.pnp
 .pnp.*
 .yarn/*

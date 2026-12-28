@@ -10,14 +10,40 @@ import { cn } from "@/lib/utils";
 
 type State = "verifying" | "success" | "error" | "missing-token";
 
+const ERROR_MESSAGES: Record<string, string> = {
+  TOKEN_EXPIRED: "That verification link has expired. Sign in and request a new one.",
+  INVALID_TOKEN: "That verification link is invalid. Sign in and request a new one.",
+  USER_NOT_FOUND: "We couldn't find an account for that link. Try signing in instead.",
+  INVALID_USER: "That link belongs to a different account. Try signing in instead.",
+};
+
+/**
+ * Handles three entry points:
+ * 1. Better Auth's API verify route redirects here after the user clicks the
+ *    email link: ?verified=1 on success, ?verified=1&error=<code> on failure
+ *    (the sign-up form sets callbackURL=/verify-email?verified=1).
+ * 2. A direct link with ?token=... — we verify client-side via the API.
+ * 3. Anything else — missing-token state.
+ */
 export function VerifyEmail() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
+  const verified = searchParams.get("verified");
+  const errorParam = searchParams.get("error");
   const callbackURL = searchParams.get("callbackURL") ?? undefined;
-  const [state, setState] = useState<State>(token ? "verifying" : "missing-token");
+
+  const initialState: State = errorParam
+    ? "error"
+    : verified
+      ? "success"
+      : token
+        ? "verifying"
+        : "missing-token";
+  const [state, setState] = useState<State>(initialState);
 
   useEffect(() => {
-    if (!token) return;
+    // Only client-side verification when we actually have a token.
+    if (errorParam || verified || !token) return;
     let active = true;
     authClient
       .verifyEmail({ query: { token } })
@@ -31,7 +57,7 @@ export function VerifyEmail() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, errorParam, verified]);
 
   if (state === "verifying") {
     return (
@@ -82,8 +108,10 @@ export function VerifyEmail() {
       <XCircle size={40} weight="duotone" className="mx-auto text-destructive" />
       <p className="text-sm font-medium">Verification failed</p>
       <p className="text-xs text-muted-foreground">
-        That link is invalid or has expired. Sign in and request a new
-        verification email.
+        {errorParam
+          ? ERROR_MESSAGES[errorParam] ??
+            "That verification link is invalid or has expired. Sign in and request a new one."
+          : "That link is invalid or has expired. Sign in and request a new verification email."}
       </p>
       <Link href="/sign-in" className="text-xs underline hover:text-foreground">
         Back to sign in

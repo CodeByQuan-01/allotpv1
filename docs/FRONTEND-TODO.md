@@ -10,11 +10,14 @@
 
 ## Phase A — Auth screens (backend ✅ live) — ✅ BUILT (customer 2FA skipped per owner)
 
-> ⚠️ Live end-to-end verification rechecked Dec 27: admin-column schema mismatch
-> and sendResetPassword are FIXED (removed from `docs/BACKEND-ISSUES.md`), but
-> sign-up still fails — backend issue #1: `user.emailVerified` is timestamp,
-> better-auth expects boolean. Static contract audit passed; re-run the full live
-> loop once #1 is fixed (`npx tsx scripts/probe-signup.ts` first).
+> ✅ Live end-to-end verification PASSED Dec 28: sign-up (captcha-gated) →
+> email-verify → sign-in (wrong-pw 401 / correct 200 + session) → get-session →
+> sign-out → password-reset loop (via `scripts/probe-reset.ts`). All backend
+> issues cleared — see `docs/BACKEND-ISSUES.md`.
+> Note: email links route through Better Auth's API routes then redirect here —
+> `/reset-password` is a query-param page (`?token=`), `/verify-email` handles
+> `?verified=1` / `?error=` / `?token=`. Sign-up sends `callbackURL`,
+> forgot-password sends `redirectTo`.
 
 - [x] Auth layout shell (`components/auth/auth-shell.tsx` — centered card, logo, footer links)
 - [x] `/sign-up` — name, email, password + **Turnstile** widget → `signUp.email` (+ "check your email" state)
@@ -25,7 +28,7 @@
       ✅ backend `sendResetPassword` hook landed Dec 27 (verified: 200 response).
       Full loop retest pending on backend issue #1 (sign-up broken). Email link
       shape: `<site>/reset-password/<token>` — matches this page.
-- [x] `/reset-password/[token]` — token from URL path + new password → `resetPassword`
+- [x] `/reset-password` — token from `?token=` (API callback redirects here) + new password → `resetPassword`; invalid/expired state with "request new link"
 - [x] `/account` — profile (name, email, verified badge + resend), sign out. **No 2FA section (skipped).**
 - [x] `lib/auth-client.ts` (better-auth client), `lib/auth-errors.ts` (code → plain-English mapping),
       `components/auth/turnstile.tsx` (dependency-free Turnstile widget, `x-captcha-response` header)

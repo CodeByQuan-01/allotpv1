@@ -52,6 +52,9 @@ export function SignUpForm({ siteKey }: { siteKey: string }) {
       name: name.trim(),
       email: email.trim(),
       password,
+      // The verification email links to Better Auth's API verify route, which
+      // validates the token then redirects here (errors append ?error=<code>).
+      callbackURL: `${window.location.origin}/verify-email?verified=1`,
       fetchOptions: {
         headers: { "x-captcha-response": token },
       },
