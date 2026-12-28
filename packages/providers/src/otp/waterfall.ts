@@ -39,7 +39,12 @@ export interface WaterfallDeps {
 export interface FailoverHop {
   from: OtpProviderName;
   to: OtpProviderName;
-  reason: "insufficient_balance" | "circuit_breaker_cooldown" | "stale_balance" | "pre_order_refusal";
+  reason:
+    | "insufficient_balance"
+    | "circuit_breaker_cooldown"
+    | "stale_balance"
+    | "pre_order_refusal"
+    | "provider_disabled";
   detail?: Record<string, unknown>;
 }
 
@@ -57,6 +62,25 @@ async function getCachedBalance(provider: OtpProviderName): Promise<{ balanceMin
     .limit(1);
   if (rows.length === 0) return null;
   return { balanceMinor: rows[0].balanceMinor, fetchedAt: rows[0].fetchedAt };
+}
+
+/**
+ * Read the set of providers disabled via Overwatch (provider_settings.is_enabled).
+ * Disabled providers are skipped in the waterfall (pre-dispatch failover).
+ * If the table is empty/unreachable, treat all as enabled (fail-open).
+ */
+async function getDisabledProviders(): Promise<Set<string>> {
+  try {
+    const rows = await db
+      .select({
+        provider: schema.providerSettings.provider,
+        isEnabled: schema.providerSettings.isEnabled,
+      })
+      .from(schema.providerSettings);
+    return new Set(rows.filter((r) => !r.isEnabled).map((r) => r.provider));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Log a failover audit event (Overwatch). */
@@ -86,10 +110,24 @@ export async function routeThroughWaterfall(
   const { providers, orderId } = deps;
   const hops: FailoverHop[] = [];
 
+  // Overwatch provider toggles: skip providers disabled in provider_settings.
+  const disabled = await getDisabledProviders();
+
   for (let i = 0; i < OTP_WATERFALL.length; i++) {
     const name = OTP_WATERFALL[i];
     const provider = providers[name];
     const nextProvider = i < OTP_WATERFALL.length - 1 ? OTP_WATERFALL[i + 1] : null;
+
+    // --- Pre-flight check 0: Overwatch enable/disable toggle ---
+    if (disabled.has(name)) {
+      if (nextProvider) {
+        const hop: FailoverHop = { from: name, to: nextProvider, reason: "provider_disabled" };
+        hops.push(hop);
+        await logFailoverHop(hop, orderId);
+        continue;
+      }
+      throw new ProviderError("server_error", `All OTP providers exhausted (last: ${name} disabled)`, undefined, name);
+    }
 
     // --- Pre-flight check 1: circuit breaker availability ---
     if (!isAvailable(name)) {

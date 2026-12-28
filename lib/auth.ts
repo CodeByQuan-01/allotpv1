@@ -44,6 +44,17 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
+    sendResetPassword: async ({ user, url, token }) => {
+      // Dev: log the reset URL to the server console.
+      // Better Auth builds `<BETTER_AUTH_URL>/reset-password/<token>` — the
+      // frontend page /reset-password/[token] expects the token in the URL path.
+      // Wire up Mailpit SMTP (localhost:1025) or a real provider before launch.
+      console.log("\n[Better Auth] Password reset:\n", {
+        to: user.email,
+        token,
+        url,
+      });
+    },
   },
   emailVerification: {
     sendOnSignUp: true,
@@ -62,13 +73,12 @@ export const auth = betterAuth({
     admin({
       defaultRole: "user",
     }),
-    // 2FA is OPTIONAL for regular customers. The plugin only provides the
-    // capability (enable/disable/verify endpoints); `twoFactorEnabled` starts
-    // false and there is no "force for all users" option. It is MANDATORY only
-    // for Overwatch admins (role ∈ support/finance/owner), enforced by the
-    // admin gate (requireOverwatchRole) on every /overwatch/* page + API route
-    // — NOT by this plugin. Regular users sign up / sign in with email +
-    // password (+ Turnstile) and may optionally enable 2FA from account settings.
+    // 2FA is STAFF-ONLY. Regular customers (role = "user") have NO 2FA — the
+    // management endpoints are blocked for them at the API route layer
+    // (app/api/auth/[...all]/route.ts). This plugin is MANDATORY only for
+    // Overwatch admins (role ∈ support/finance/owner), enforced by
+    // requireOverwatch() on every /overwatch/* page + API route. Sign-in
+    // VERIFICATION endpoints stay open so the admin 2FA login flow works.
     twoFactor({
       issuer: "AllOTP",
       // Recovery/backup codes for Overwatch staff — stored ENCRYPTED (docs §5:

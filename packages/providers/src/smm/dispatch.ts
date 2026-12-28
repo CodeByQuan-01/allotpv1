@@ -68,6 +68,24 @@ export function buildDefaultSmmProviders(): Record<SmmProviderName, SmmProvider>
 }
 
 /**
+ * Read the set of SMM providers disabled via Overwatch (provider_settings).
+ * Fail-open: if the table is unreachable, treat all as enabled.
+ */
+async function getDisabledSmmProviders(): Promise<Set<string>> {
+  try {
+    const rows = await db
+      .select({
+        provider: schema.providerSettings.provider,
+        isEnabled: schema.providerSettings.isEnabled,
+      })
+      .from(schema.providerSettings);
+    return new Set(rows.filter((r) => !r.isEnabled).map((r) => r.provider));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
  * Create an SMM order, place a hold, validate the link, and dispatch through
  * the SMM-A → SMM-B waterfall (pre-dispatch failover only).
  */
@@ -189,11 +207,22 @@ export async function dispatchSmmOrder(
   let dispatched: { provider: SmmProviderName; orderId: number } | null = null;
   let lastError: unknown = null;
 
+  // Overwatch provider toggles: skip SMM providers disabled in provider_settings.
+  const disabledSmm = await getDisabledSmmProviders();
+
   for (let i = 0; i < SMM_WATERFALL.length; i++) {
     const name = SMM_WATERFALL[i];
     const provider = providers[name];
     const serviceId =
       name === "jap" ? params.japServiceId : params.moreThanPanelServiceId;
+
+    // Pre-flight: Overwatch enable/disable toggle
+    if (disabledSmm.has(name)) {
+      if (i < SMM_WATERFALL.length - 1) continue; // fail over to next tier
+      // Last tier disabled — release hold and surface the error
+      await releaseSmHold(orderId, params.walletId, chargedKobo, "provider_error");
+      throw new SmProviderError("unknown", `SMM provider ${name} is disabled and no fallback is available`, undefined, name);
+    }
 
     try {
       const result = await provider.add({

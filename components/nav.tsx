@@ -2,9 +2,9 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Hamburger, X } from "@phosphor-icons/react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const links = [
   { href: "#services", label: "Services" },
@@ -17,7 +17,6 @@ const links = [
 export function Nav() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const router = useRouter();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -64,12 +63,18 @@ export function Nav() {
               {link.label}
             </a>
           ))}
-          <Button variant="ghost" style={{ color: "#2563EB" }} onClick={() => router.push("/sign-in")}>
+          <Link
+            href="/sign-in"
+            className={cn(buttonVariants({ variant: "ghost" }), "text-[#2563EB]")}
+          >
             Log In
-          </Button>
-          <Button style={{ backgroundColor: "#2563EB", color: "white" }} onClick={() => router.push("/sign-up")}>
+          </Link>
+          <Link
+            href="/sign-up"
+            className={cn(buttonVariants(), "bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+          >
             Get Started
-          </Button>
+          </Link>
         </div>
 
         <button
@@ -94,12 +99,20 @@ export function Nav() {
                 {link.label}
               </a>
             ))}
-            <Button variant="ghost" className="w-full" onClick={() => router.push("/sign-in")}>
+            <Link
+              href="/sign-in"
+              className={cn(buttonVariants({ variant: "ghost" }), "w-full text-[#2563EB]")}
+              onClick={() => setOpen(false)}
+            >
               Log In
-            </Button>
-            <Button className="w-full mt-1" onClick={() => router.push("/sign-up")}>
+            </Link>
+            <Link
+              href="/sign-up"
+              className={cn(buttonVariants(), "w-full mt-1 bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+              onClick={() => setOpen(false)}
+            >
               Get Started
-            </Button>
+            </Link>
           </div>
         </div>
       )}

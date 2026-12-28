@@ -8,17 +8,29 @@
 
 ---
 
-## Phase A — Auth screens (backend ✅ live, start here)
+## Phase A — Auth screens (backend ✅ live) — ✅ BUILT (customer 2FA skipped per owner)
 
-- [ ] Auth layout shell (centered card, logo, "back to home" link)
-- [ ] `/sign-up` — email, password, name + **Turnstile** widget → `POST /api/auth/sign-up/email`
-- [ ] `/sign-in` — email, password + Turnstile; 2FA OTP prompt flow if enabled → `POST /api/auth/sign-in/email`, `POST /api/auth/two-factor/*`
-- [ ] `/verify-email` — reads `?token=`, confirms → `POST /api/auth/verify-email`
-- [ ] `/forgot-password` — email input → `POST /api/auth/request-password-reset`
-- [ ] `/reset-password` — token + new password → `POST /api/auth/reset-password`
-- [ ] `/account` — profile, **optional** 2FA enable/disable (TOTP QR via better-auth client), backup codes, sign out
-- [ ] Wire `better-auth/client` (emailPassword + twoFactor + admin client plugins), session helpers, auth middleware/guards for protected routes
-- [ ] Shared form components: text inputs w/ validation, password strength, error/inline messages, loading states
+> ⚠️ Live end-to-end verification rechecked Dec 27: admin-column schema mismatch
+> and sendResetPassword are FIXED (removed from `docs/BACKEND-ISSUES.md`), but
+> sign-up still fails — backend issue #1: `user.emailVerified` is timestamp,
+> better-auth expects boolean. Static contract audit passed; re-run the full live
+> loop once #1 is fixed (`npx tsx scripts/probe-signup.ts` first).
+
+- [x] Auth layout shell (`components/auth/auth-shell.tsx` — centered card, logo, footer links)
+- [x] `/sign-up` — name, email, password + **Turnstile** widget → `signUp.email` (+ "check your email" state)
+- [x] `/sign-in` — email, password + Turnstile, `?callbackURL=` support, unverified-email state w/ resend button
+      (customer 2FA prompt intentionally skipped)
+- [x] `/verify-email` — reads `?token=`, confirms via `verifyEmail`, success/error states
+- [x] `/forgot-password` — email + Turnstile → `requestPasswordReset`
+      ✅ backend `sendResetPassword` hook landed Dec 27 (verified: 200 response).
+      Full loop retest pending on backend issue #1 (sign-up broken). Email link
+      shape: `<site>/reset-password/<token>` — matches this page.
+- [x] `/reset-password/[token]` — token from URL path + new password → `resetPassword`
+- [x] `/account` — profile (name, email, verified badge + resend), sign out. **No 2FA section (skipped).**
+- [x] `lib/auth-client.ts` (better-auth client), `lib/auth-errors.ts` (code → plain-English mapping),
+      `components/auth/turnstile.tsx` (dependency-free Turnstile widget, `x-captcha-response` header)
+- [x] Nav + hero CTAs now real `<Link>`s to `/sign-up` / `/sign-in` (were dead `/auth/*` routes)
+- [ ] (deferred) shared password-strength meter — forms validate min-8 inline for now
 
 ## Phase B — Wallet & deposits
 

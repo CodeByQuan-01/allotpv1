@@ -45,7 +45,11 @@ export default function Home() {
         <AllotpFaq />
       </div>
 
-      <AllotpFooter />
+      {/* Suspense: footer reads new Date() (current year) at render — streamed,
+          not prerendered. */}
+      <Suspense fallback={null}>
+        <AllotpFooter />
+      </Suspense>
     </main>
   );
 }

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { ResetPasswordForm } from "@/components/auth/reset-password-form";
@@ -6,7 +7,20 @@ export const metadata: Metadata = {
   title: "Reset password — AllOTP",
 };
 
-export default async function ResetPasswordPage({
+export default function ResetPasswordPage({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
+  // Cache Components: params is a request-time API — read it behind Suspense.
+  return (
+    <Suspense fallback={null}>
+      <ResetPasswordContent params={params} />
+    </Suspense>
+  );
+}
+
+async function ResetPasswordContent({
   params,
 }: {
   params: Promise<{ token: string }>;

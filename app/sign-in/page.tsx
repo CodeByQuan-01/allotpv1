@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { SignInForm } from "@/components/auth/sign-in-form";
@@ -6,7 +7,21 @@ export const metadata: Metadata = {
   title: "Sign in — AllOTP",
 };
 
-export default async function SignInPage({
+export default function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  // Cache Components: searchParams is a request-time API, so the subtree that
+  // reads it must sit behind a Suspense boundary (streamed, not prerendered).
+  return (
+    <Suspense fallback={null}>
+      <SignInContent searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function SignInContent({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;

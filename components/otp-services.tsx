@@ -483,7 +483,7 @@ export function OtpServices({
 
   return (
     <div
-      className="min-h-screen w-full overflow-x-hidden bg-[#FFFFFF] text-[#0F172A] antialiased"
+      className="w-full overflow-x-hidden bg-[#FFFFFF] text-[#0F172A] antialiased"
       style={{
         fontFamily:
           '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',

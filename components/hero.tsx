@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Phone, Check, ShieldCheck } from "@phosphor-icons/react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export function Hero() {
-  const router = useRouter();
-
   return (
     <section className="relative px-4 py-8 md:py-14 overflow-hidden" style={{ backgroundColor: "#EFF6FF" }}>
       <div className="mx-auto max-w-5xl text-center">
@@ -31,13 +30,15 @@ export function Hero() {
         </p>
 
         <div className="flex flex-col sm:flex-row gap-3 justify-center items-center mb-12">
-          <Button
-            size="lg"
-            style={{ backgroundColor: "#2563EB", color: "white" }}
-            onClick={() => router.push("/auth/sign-up")}
+          <Link
+            href="/sign-up"
+            className={cn(
+              buttonVariants({ size: "lg" }),
+              "bg-[#2563EB] text-white hover:bg-[#1d4ed8]",
+            )}
           >
             Get Started
-          </Button>
+          </Link>
           <Link
             href="/services"
             className="inline-flex items-center justify-center gap-2 rounded-full border px-8 py-3 text-sm font-medium transition-colors hover:bg-blue-50"

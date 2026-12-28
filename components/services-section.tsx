@@ -158,7 +158,7 @@ export function ServicesSection() {
                     <Mail size={18} className="text-[#2563EB]" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold font-mono truncate">temp@fleexa.email</p>
+                    <p className="text-[13px] font-semibold font-mono truncate">temp@allotp.email</p>
                     <p className="text-[11px] text-[rgba(15,23,42,0.68)]">Active</p>
                   </div>
                   <span className="flex-none text-[10px] font-bold text-[#047857] bg-[#ECFDF5] rounded-full px-2.5 py-1">

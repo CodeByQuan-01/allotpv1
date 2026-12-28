@@ -100,33 +100,41 @@ export async function debitWalletLocked(
   walletId: string,
   amountKobo: bigint,
 ): Promise<{ availableKobo: bigint; heldKobo: bigint } | null> {
-  const [wallet] = await db
-    .select()
-    .from(wallets)
-    .where(eq(wallets.id, walletId))
-    .for("update");
+  // The SELECT ... FOR UPDATE row lock is only held for the duration of a
+  // TRANSACTION. Without this wrapper the lock is released the instant the
+  // SELECT finishes (auto-commit), so two concurrent debits can both read the
+  // same balance and both debit — a double-spend. Wrapping the whole
+  // read-modify-write in one transaction serializes concurrent clicks, exactly
+  // as AGENTS.md §1 requires.
+  return db.transaction(async (tx) => {
+    const [wallet] = await tx
+      .select()
+      .from(wallets)
+      .where(eq(wallets.id, walletId))
+      .for("update");
 
-  if (!wallet) {
-    return null;
-  }
+    if (!wallet) {
+      return null;
+    }
 
-  const available = wallet.availableKobo as bigint;
-  if (available < amountKobo) {
-    return null;
-  }
+    const available = wallet.availableKobo as bigint;
+    if (available < amountKobo) {
+      return null;
+    }
 
-  await db
-    .update(wallets)
-    .set({
+    await tx
+      .update(wallets)
+      .set({
+        availableKobo: available - amountKobo,
+        updatedAt: new Date(),
+      })
+      .where(eq(wallets.id, walletId));
+
+    return {
       availableKobo: available - amountKobo,
-      updatedAt: new Date(),
-    })
-    .where(eq(wallets.id, walletId));
-
-  return {
-    availableKobo: available - amountKobo,
-    heldKobo: wallet.heldKobo as bigint,
-  };
+      heldKobo: wallet.heldKobo as bigint,
+    };
+  });
 }
 
 /**

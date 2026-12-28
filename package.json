@@ -13,7 +13,9 @@
     "test:db": "pnpm --filter @allotp/db test",
     "test:providers": "pnpm --filter @allotp/providers test",
     "test:web": "vitest run",
-    "test": "pnpm --filter @allotp/db test && pnpm --filter @allotp/providers test && vitest run"
+    "test": "pnpm --filter @allotp/db test && pnpm --filter @allotp/providers test && vitest run",
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:migrate:local": "DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp node scripts/migrate.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

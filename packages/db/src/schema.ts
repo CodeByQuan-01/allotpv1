@@ -13,12 +13,18 @@ export const user = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name"),
   email: text("email").unique(),
-  emailVerified: timestamp("emailVerified", { mode: "date" }),
+  // better-auth user model: emailVerified is BOOLEAN (z.boolean().default(false)),
+  // NOT a timestamp. Verification tokens live in the `verification` table.
+  emailVerified: boolean("emailVerified").default(false).notNull(),
   image: text("image"),
   password: text("password"),
   role: text("role").default("user").notNull(), // user | support | finance | owner
   twoFactorEnabled: boolean("twoFactorEnabled").default(false).notNull(),
   twoFactorSecret: text("twoFactorSecret"),
+  // better-auth admin plugin required columns
+  banned: boolean("banned").default(false).notNull(),
+  banReason: text("banReason"),
+  banExpires: timestamp("banExpires", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" })
     .defaultNow()
     .notNull(),
@@ -37,6 +43,7 @@ export const session = pgTable("session", {
   ipAddress: text("ipAddress"),
   userAgent: text("userAgent"),
   activeOrganizationId: text("activeOrganizationId"),
+  impersonatedBy: text("impersonatedBy"), // better-auth admin plugin: set when an admin impersonates
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 });
@@ -174,6 +181,29 @@ export const providerCircuits = pgTable("provider_circuits", {
   provider: text("provider").primaryKey(), // herosms | tigersms | smspool | jap | morethanpanel
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   cooldownUntil: timestamp("cooldown_until", { mode: "date" }),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+// --- Phase 6: Overwatch FX + provider toggles ---
+
+export const fxRates = pgTable("fx_rates", {
+  id: text("id").primaryKey().default("usd_ngn"), // currency pair key
+  baseRateMicroNgN: bigint("base_rate_micro_ngn", { mode: "bigint" }).notNull(),
+  spreadBps: integer("spread_bps").notNull().default(1200), // +12% default
+  manualOverrideMicroNgN: bigint("manual_override_micro_ngn", { mode: "bigint" }),
+  source: text("source"), // exchangerate-api | jsdelivr | cloudflare | frankfurter | manual
+  fetchedAt: timestamp("fetched_at", { mode: "date" }),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+export const providerSettings = pgTable("provider_settings", {
+  provider: text("provider").primaryKey(), // herosms | tigersms | smspool | jap | morethanpanel
+  isEnabled: boolean("is_enabled").notNull().default(true),
+  modeOverride: text("mode_override"), // mock | live_test | live (null = use env)
   updatedAt: timestamp("updated_at", { mode: "date" })
     .defaultNow()
     .notNull(),
