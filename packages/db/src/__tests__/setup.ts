@@ -30,8 +30,8 @@ export async function seedPricingRules() {
 
 export async function createUser(userId: string) {
   await pool.query(
-    `INSERT INTO "user" (id, email, "emailVerified", "createdAt", "updatedAt")
-     VALUES ($1, $2, NOW(), NOW(), NOW())
+    `INSERT INTO "user" (id, email, "createdAt", "updatedAt")
+     VALUES ($1, $2, NOW(), NOW())
      ON CONFLICT (id) DO NOTHING`,
     [userId, `${userId}@test.com`],
   );
