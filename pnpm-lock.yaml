@@ -97,6 +97,22 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@20.19.43)(vite@7.3.8(@types/node@20.19.43)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.16))
 
+  apps/worker:
+    dependencies:
+      '@allotp/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@allotp/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
+      '@sentry/node':
+        specifier: ^11.29.0
+        version: 11.29.0(rollup@4.71.1)
+    devDependencies:
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+
   packages/db:
     dependencies:
       drizzle-orm:

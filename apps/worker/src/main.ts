@@ -1,3 +1,6 @@
+// Sentry MUST initialize before any other module (v8+ requirement).
+// No-op without SENTRY_DSN — see sentry-init.ts.
+import "./sentry-init";
 import {
   startPollOrdersWorker,
   startPollBalancesWorker,

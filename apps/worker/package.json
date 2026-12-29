@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@allotp/db": "workspace:*",
-    "@allotp/providers": "workspace:*"
+    "@allotp/providers": "workspace:*",
+    "@sentry/node": "^11.29.0"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"

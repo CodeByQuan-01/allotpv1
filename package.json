@@ -1,8 +1,10 @@
 {
   "name": "allotp",
   "private": true,
+  "packageManager": "pnpm@10.30.3",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "version": "0.1.0",
   "scripts": {
@@ -18,7 +20,8 @@
     "db:migrate:local": "DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp node scripts/migrate.mjs",
     "db:seed": "DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp node scripts/seed-catalogs.mjs",
     "verify:providers": "cd packages/providers && npx tsx scripts/verify-live.ts",
-    "test:email": "npx tsx scripts/test-email.ts"
+    "test:email": "npx tsx scripts/test-email.ts",
+    "dev:all": "bash scripts/dev.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
