@@ -1,0 +1,90 @@
+# Production compose — VPS / Dokploy (compose mode).
+#
+# Dokploy can ALSO deploy the two Dockerfiles as separate Applications
+# (recommended — per-service logs/restarts/domains in the Dokploy UI;
+# see docs/12 §5). This file is the single-command alternative.
+#
+# Secrets come from the environment (Dokploy env vars / Doppler) — never
+# from this file. Provider modes default to mock; set live_test/live in
+# the Dokploy env when you fund real accounts.
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: allotp-web:latest
+    restart: unless-stopped
+    mem_limit: 1g
+    ports:
+      - "3000:3000" # Dokploy/Traefik fronts it with the domain + TLS
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      EMAIL_FROM: ${EMAIL_FROM}
+      BACHS_SECRET_KEY: ${BACHS_SECRET_KEY}
+      BACHS_WEBHOOK_SECRET: ${BACHS_WEBHOOK_SECRET}
+      HEROSMS_API_KEY: ${HEROSMS_API_KEY}
+      TIGERSMS_API_KEY: ${TIGERSMS_API_KEY}
+      SMSPOOL_API_KEY: ${SMSPOOL_API_KEY}
+      SMSPOOL_WEBHOOK_SECRET: ${SMSPOOL_WEBHOOK_SECRET}
+      HEROSMS_WEBHOOK_SECRET: ${HEROSMS_WEBHOOK_SECRET}
+      TIGERSMS_WEBHOOK_SECRET: ${TIGERSMS_WEBHOOK_SECRET}
+      JAP_API_KEY: ${JAP_API_KEY}
+      MORETHANPANEL_API_KEY: ${MORETHANPANEL_API_KEY}
+      PROVIDER_MODE_HEROSMS: ${PROVIDER_MODE_HEROSMS:-mock}
+      PROVIDER_MODE_TIGERSMS: ${PROVIDER_MODE_TIGERSMS:-mock}
+      PROVIDER_MODE_SMSPOOL: ${PROVIDER_MODE_SMSPOOL:-mock}
+      PROVIDER_MODE_JAP: ${PROVIDER_MODE_JAP:-mock}
+      PROVIDER_MODE_MORETHANPANEL: ${PROVIDER_MODE_MORETHANPANEL:-mock}
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile.worker
+    image: allotp-worker:latest
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      BACHS_SECRET_KEY: ${BACHS_SECRET_KEY}
+      HEROSMS_API_KEY: ${HEROSMS_API_KEY}
+      TIGERSMS_API_KEY: ${TIGERSMS_API_KEY}
+      SMSPOOL_API_KEY: ${SMSPOOL_API_KEY}
+      JAP_API_KEY: ${JAP_API_KEY}
+      MORETHANPANEL_API_KEY: ${MORETHANPANEL_API_KEY}
+      PROVIDER_MODE_HEROSMS: ${PROVIDER_MODE_HEROSMS:-mock}
+      PROVIDER_MODE_TIGERSMS: ${PROVIDER_MODE_TIGERSMS:-mock}
+      PROVIDER_MODE_SMSPOOL: ${PROVIDER_MODE_SMSPOOL:-mock}
+      PROVIDER_MODE_JAP: ${PROVIDER_MODE_JAP:-mock}
+      PROVIDER_MODE_MORETHANPANEL: ${PROVIDER_MODE_MORETHANPANEL:-mock}
+
+  # --- Optional self-hosted infra (profiles — OFF by default) ---
+  # Dokploy's managed databases (or Neon/Upstash) are preferred; see docs/12 §5.
+  # Enable with: docker compose -f docker-compose.prod.yml --profile with-db --profile with-redis up -d
+  db:
+    image: postgres:16-alpine
+    profiles: ["with-db"]
+    mem_limit: 1g
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: allotp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in env}
+      POSTGRES_DB: allotp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["with-redis"]
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  pgdata:

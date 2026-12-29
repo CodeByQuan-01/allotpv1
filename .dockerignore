@@ -1,0 +1,22 @@
+# NEVER bake these into an image — .env* holds real secrets (Doppler is the
+# source of truth; runtime env comes from Dokploy/Doppler, not the image).
+.env
+.env.*
+*.env
+
+node_modules
+**/node_modules
+.next
+**/.next
+.git
+.github
+
+# Build/tooling noise — not needed inside the image
+docs
+coverage
+*.log
+.DS_Store
+Dockerfile
+**/Dockerfile
+docker-compose*.yml
+README.md

@@ -1,6 +1,12 @@
+# Dev stack — kept LIGHT for an 8GB host (see docs/12).
+# Every service is memory-capped; Postgres is tuned for a dev DB, not prod.
 services:
   db:
     image: postgres:16-alpine
+    # Dev-sized Postgres: small shared_buffers + connection cap keep the VM
+    # lean (measured idle: ~25MB). Prod uses managed Postgres — see docs/12.
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30", "-c", "work_mem=4MB"]
+    mem_limit: 512m
     environment:
       POSTGRES_USER: allotp
       POSTGRES_PASSWORD: allotp
@@ -15,25 +21,28 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+  # redis REMOVED from the dev stack — nothing connects to it (rate limiting
+  # is in-memory, lib/rate-limit.ts). Re-add when Redis-backed rate limiting
+  # lands (docs/11 §1, DAST M-5 note):
+  #
+  # redis:
+  #   image: redis:7-alpine
+  #   mem_limit: 128m
+  #   ports:
+  #     - "6379:6379"
 
   mailpit:
     image: axllent/mailpit:latest
+    mem_limit: 128m
     ports:
       - "8025:8025"
       - "1025:1025"
 
   # --- Phase 4: Mock OTP providers (PROVIDER_MODE_*=mock routes here) ---
+  # Each mock is ~8-11MB idle; all capped at 128m so a runaway can't eat the VM.
   mock-herosms:
     image: node:20-alpine
+    mem_limit: 128m
     working_dir: /app
     volumes:
       - ./mocks/herosms:/app
@@ -43,6 +52,7 @@ services:
 
   mock-tigersms:
     image: node:20-alpine
+    mem_limit: 128m
     working_dir: /app
     volumes:
       - ./mocks/tigersms:/app
@@ -52,6 +62,7 @@ services:
 
   mock-smspool:
     image: node:20-alpine
+    mem_limit: 128m
     working_dir: /app
     volumes:
       - ./mocks/smspool:/app
@@ -62,6 +73,7 @@ services:
   # --- Phase 5: Mock SMM panels (same v2 protocol, two instances) ---
   mock-smm-jap:
     image: node:20-alpine
+    mem_limit: 128m
     working_dir: /app
     volumes:
       - ./mocks/smm-v2:/app
@@ -71,6 +83,7 @@ services:
 
   mock-smm-morethanpanel:
     image: node:20-alpine
+    mem_limit: 128m
     working_dir: /app
     volumes:
       - ./mocks/smm-v2:/app

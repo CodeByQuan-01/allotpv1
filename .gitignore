@@ -44,3 +44,9 @@ next-env.d.ts
 
 # npm lockfile — this repo uses pnpm only
 package-lock.json
+
+# worker esbuild output
+apps/worker/dist
+
+# Track the placeholders-only template (real .env* stay ignored)
+!.env.example

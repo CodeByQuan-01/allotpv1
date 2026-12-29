@@ -4,10 +4,14 @@
   "private": true,
   "main": "src/index.ts",
   "scripts": {
-    "start": "node --import tsx src/main.ts"
+    "start": "node --import tsx src/main.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist/main.js"
   },
   "dependencies": {
     "@allotp/db": "workspace:*",
     "@allotp/providers": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   }
 }

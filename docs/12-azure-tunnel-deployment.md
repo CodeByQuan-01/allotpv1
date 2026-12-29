@@ -176,6 +176,59 @@ Only after Option A proves stable, and only with the DNS decision (§3) made.
 
 ---
 
+## 5b. Dokploy — the chosen VPS path (repo is ready for it)
+
+> **Status: repo-side prep DONE (this commit).** Dokploy itself is installed on
+> the VPS when it's provisioned. Dokploy = self-hosted PaaS on the VM: dashboard,
+> built-in Traefik reverse proxy, automatic Let's Encrypt, env vault, GitHub
+> auto-deploy. It replaces the manual Caddy/tunnel steps of §4–§5.
+
+### What's already in the repo for Dokploy
+| Artifact | Purpose |
+|---|---|
+| `Dockerfile` | Web app — 3-stage, Next.js `output: "standalone"` (~150MB image), non-root, secrets never baked in (`.dockerignore` excludes `.env*`) |
+| `apps/worker/Dockerfile.worker` | Worker — esbuild-bundles to ONE 1.2MB CJS file; runtime image has **zero node_modules** (~60MB) |
+| `docker-compose.prod.yml` | Alternative single-command deploy (web + worker + optional db/redis profiles) |
+| `.env.example` | Full env surface with placeholders — mirror these into Dokploy's env |
+
+### Setup on the VPS (when provisioned)
+1. **Install Dokploy**: `curl -sSL https://dokploy.com/install.sh | sh` (confirm
+   the current command at dokploy.com/docs). Dashboard defaults to **port 3000**
+   — same as our app; either move Dokploy's port in its settings or accept that
+   the app container's 3000 is internal-only (Traefik fronts it — recommended).
+2. **Create project → environment (production)**.
+3. **Service `web`**: Application → GitHub repo → Build type **Dockerfile**
+   (path `Dockerfile`) → internal port 3000 → **Domain**: `allotp.codebyquan.me`
+   (Dokploy issues the Let's Encrypt cert via Traefik automatically). DNS: an
+   **A record → VPS IP** — your zone can stay on Vercel DNS (it's just DNS).
+4. **Service `worker`**: Application → same repo → Dockerfile path
+   `apps/worker/Dockerfile.worker` → **no port, no domain** (background loops
+   only). This is what Vercel could never run (docs/11 §8).
+5. **Database**: Dokploy's managed Postgres (or Neon) → put `DATABASE_URL` in
+   the env of both services.
+6. **Env vars**: paste the `.env.example` keys into Dokploy's env UI — or connect
+   **Doppler as Dokploy's secrets provider** so Doppler stays the source of truth
+   (docs/12 §4.2). Production values: `BETTER_AUTH_URL=https://allotp.codebyquan.me`,
+   real Turnstile keys, `BACHS_SECRET_KEY`, provider keys + `PROVIDER_MODE_*=live_test`
+   when funded.
+7. **Migrations** (one-off): Dokploy → one-off container / SSH into the VM:
+   `DATABASE_URL=... node scripts/migrate.mjs` (uses the same image; runs 0001–0011).
+8. **Auto-deploy**: connect the GitHub repo → Dokploy redeploys `web` + `worker`
+   on push to main. Webhook URLs don't change (same domain):
+   `https://allotp.codebyquan.me/api/webhooks/{bachs,herosms,tigersms,smspool}`.
+
+### Caveats
+- **Geo-block goes quiet**: `proxy.ts` reads `x-vercel-ip-country` / `cf-ipcountry`;
+  Traefik provides neither, so the IR/KP/MM block is a no-op behind plain Dokploy.
+  Options: proxy the domain through Cloudflare (orange-cloud → `cf-ipcountry`
+  works, + free WAF/DDoS), or add a MaxMind geo module later. Decide at launch.
+- **Dokploy's own dashboard** should be firewalled to your IP (or VPN) — it
+  controls every deployment.
+- **Backups**: enable Dokploy's Postgres backup template OR the §6 cron — don't
+  skip; the ledger is the business.
+
+---
+
 ## 6. Backups & alerts (Phase 7 — do not skip)
 
 - **DB:** nightly `pg_dump` (cron on the VM) → offsite (r2/S3 or even a second
