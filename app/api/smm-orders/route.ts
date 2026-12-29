@@ -30,8 +30,11 @@ export async function GET(req: NextRequest) {
       id: schema.smmOrders.id,
       status: schema.smmOrders.status,
       metric: schema.smmOrders.metric,
+      serviceName: schema.smmServices.serviceName,
       link: schema.smmOrders.link,
       quantity: schema.smmOrders.quantity,
+      startCount: schema.smmOrders.startCount,
+      remains: schema.smmOrders.remains,
       chargedKobo: schema.smmOrders.chargedKobo,
       refundedKobo: schema.smmOrders.refundedKobo,
       reasonCode: schema.smmOrders.reasonCode,
@@ -39,24 +42,52 @@ export async function GET(req: NextRequest) {
       updatedAt: schema.smmOrders.updatedAt,
     })
     .from(schema.smmOrders)
+    .leftJoin(
+      schema.smmServices,
+      eq(schema.smmOrders.smmServiceId, schema.smmServices.id),
+    )
     .where(eq(schema.smmOrders.userId, session.user.id))
     .orderBy(desc(schema.smmOrders.createdAt))
     .limit(limit);
 
   return NextResponse.json({
-    orders: rows.map((o) => ({
-      id: o.id,
-      status: o.status,
-      metric: o.metric,
-      link: o.link,
-      quantity: (o.quantity as bigint).toString(),
-      chargedKobo: (o.chargedKobo as bigint).toString(),
-      refundedKobo:
-        o.refundedKobo != null ? (o.refundedKobo as bigint).toString() : null,
-      reasonCode: o.reasonCode,
-      createdAt: o.createdAt.toISOString(),
-      updatedAt: o.updatedAt.toISOString(),
-    })),
+    orders: rows.map((o) => {
+      const quantity = o.quantity as bigint;
+      const chargedKobo = o.chargedKobo as bigint;
+      const remains = o.remains as bigint | null;
+      // Released orders return the hold to the wallet in full; expose that
+      // as the refunded amount so the UI can show "Refund ₦X" (legacy rows
+      // created before releaseSmHold wrote refundedKobo still read correctly).
+      const refundedKobo =
+        o.refundedKobo != null
+          ? (o.refundedKobo as bigint)
+          : o.status === "released"
+            ? chargedKobo
+            : null;
+      // Delivered = ordered quantity minus what the panel reports remaining.
+      let delivered: bigint | null = null;
+      if (remains != null) {
+        delivered = quantity - remains;
+        if (delivered < 0n) delivered = 0n;
+        if (delivered > quantity) delivered = quantity;
+      }
+      return {
+        id: o.id,
+        status: o.status,
+        metric: o.metric,
+        serviceName: o.serviceName ?? null,
+        link: o.link,
+        quantity: quantity.toString(),
+        startCount: o.startCount != null ? (o.startCount as bigint).toString() : null,
+        remains: remains != null ? remains.toString() : null,
+        delivered: delivered != null ? delivered.toString() : null,
+        chargedKobo: chargedKobo.toString(),
+        refundedKobo: refundedKobo != null ? refundedKobo.toString() : null,
+        reasonCode: o.reasonCode,
+        createdAt: o.createdAt.toISOString(),
+        updatedAt: o.updatedAt.toISOString(),
+      };
+    }),
   });
 }
 
@@ -121,6 +152,18 @@ export async function POST(req: NextRequest) {
     .limit(1);
   if (!service) {
     return NextResponse.json({ error: "Unknown service" }, { status: 404 });
+  }
+  // Validate quantity against the curated service bounds BEFORE pricing or
+  // dispatch — otherwise the hold is placed, upstream rejects the quantity,
+  // and an unnecessary 'released' order row is left behind.
+  if (
+    (service.min != null && quantity < service.min) ||
+    (service.max != null && quantity > service.max)
+  ) {
+    return NextResponse.json(
+      { error: "Quantity out of range for this service" },
+      { status: 400 },
+    );
   }
   if (service.japServiceId == null || service.moreThanPanelServiceId == null) {
     // Not fully curated across both panels — can't dispatch with failover.

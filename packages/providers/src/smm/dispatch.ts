@@ -334,7 +334,12 @@ async function releaseSmHold(
 
     await tx
       .update(schema.smmOrders)
-      .set({ status: "released", reasonCode, updatedAt: new Date() })
+      .set({
+        status: "released",
+        reasonCode,
+        refundedKobo: amountKobo,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.smmOrders.id, orderId));
   });
 }
