@@ -52,21 +52,18 @@ export async function reconcileDeposits(): Promise<void> {
 }
 
 /**
- * Start the reconcile-deposits worker with a cron schedule.
+ * Start the reconcile-deposits worker.
  * Runs every 5 minutes.
  */
 export function startReconcileDepositsWorker(): void {
   console.log("[Reconcile Deposits] Worker started (every 5 minutes)");
 
-  // Run immediately on start
-  reconcileDeposits().catch((error) => {
-    console.error("[Reconcile Deposits] Initial run error:", error);
-  });
-
-  // Schedule to run every 5 minutes
-  setInterval(() => {
+  // Run immediately on start, then every 5 minutes
+  const run = () => {
     reconcileDeposits().catch((error) => {
-      console.error("[Reconcile Deposits] Scheduled run error:", error);
+      console.error("[Reconcile Deposits] Run error:", error);
     });
-  }, 5 * 60 * 1000);
+  };
+  run();
+  setInterval(run, 5 * 60 * 1000);
 }

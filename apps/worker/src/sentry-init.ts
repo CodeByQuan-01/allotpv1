@@ -16,8 +16,12 @@ if (process.env.SENTRY_DSN) {
     dsn: process.env.SENTRY_DSN,
     environment:
       process.env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV ?? "development",
-    // Low-volume polling loops — light tracing is plenty.
-    tracesSampleRate: 0.1,
+    // 100% locally (so a test trace is visible); 10% in production.
+    tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1.0,
+    integrations: [
+      // Worker failures are logged with console.error/warn → Sentry Logs.
+      Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+    ],
   });
   console.log("[sentry] worker error tracking enabled");
 }

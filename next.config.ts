@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   // Standalone output for the VPS/Dokploy Docker image (docs/12 §5):
@@ -46,4 +47,14 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Sentry Next.js integration: source-map upload happens during `next build`
+// when SENTRY_AUTH_TOKEN is set (CI/Docker build arg — never committed).
+// Without the token the build still succeeds; stack traces in production stay
+// minified until the token is provided (docs: Sentry sourcemaps).
+export default withSentryConfig(nextConfig, {
+  org: "codebyquan",
+  project: "allotp-web",
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: !process.env.CI,
+  widenClientFileUpload: true,
+});

@@ -70,8 +70,11 @@ export function startPollBalancesWorker(): void {
   console.log("[poll-balances] Worker started (every 10 minutes)");
 
   // Run immediately, then every 10 minutes
-  pollAllBalances().catch((err) => console.error("[poll-balances] Initial run error:", err));
-  setInterval(() => {
-    pollAllBalances().catch((err) => console.error("[poll-balances] Scheduled run error:", err));
-  }, 10 * 60 * 1000);
+  const run = () => {
+    pollAllBalances().catch((err) =>
+      console.error("[poll-balances] Run error:", err),
+    );
+  };
+  run();
+  setInterval(run, 10 * 60 * 1000);
 }

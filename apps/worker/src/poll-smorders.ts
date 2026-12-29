@@ -344,7 +344,9 @@ export function startPollSmmOrdersWorker(): void {
   console.log("[poll-smorders] Worker started");
   // Run every 30 seconds (SMM orders are slower than OTP)
   const run = () => {
-    pollSmmOrders().catch((err) => console.error("[poll-smorders] Run error:", err));
+    pollSmmOrders().catch((err) => {
+      console.error("[poll-smorders] Run error:", err);
+    });
   };
   run();
   setInterval(run, 30 * 1000);
