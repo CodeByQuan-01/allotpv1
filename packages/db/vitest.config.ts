@@ -8,7 +8,10 @@ export default defineConfig({
     // file's TRUNCATE/seed can't clobber another's state mid-run.
     fileParallelism: false,
     // Leave the canonical 6 pricing rules behind after the suite (tests
-    // truncate + reseed subsets mid-run).
-    globalTeardown: "./src/__tests__/teardown.ts",
+    // truncate + reseed subsets mid-run). Vitest 5 removed the standalone
+    // `globalTeardown` option — a globalSetup file may export a named
+    // `teardown` function that Vitest runs after all tests (the file has no
+    // default export, so nothing runs before the suite).
+    globalSetup: "./src/__tests__/teardown.ts",
   },
 });

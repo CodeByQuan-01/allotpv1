@@ -1,6 +1,7 @@
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { eq, sql } from "drizzle-orm";
-import { wallets, ledgerEntries } from "./schema";
+import { and, eq, sql } from "drizzle-orm";
+import { wallets, ledgerEntries, orders } from "./schema";
+import { db } from "./db";
 
 type Db = NodePgDatabase<any>;
 
@@ -159,6 +160,81 @@ export async function appendLedgerEntry(
     reasonCode: input.reasonCode ?? null,
     referenceId: input.referenceId ?? null,
     referenceType: input.referenceType ?? null,
+  });
+}
+
+/**
+ * Guarded order refund (H-2): atomically transition a PENDING order to a
+ * terminal refund status and release its hold, in one transaction.
+ *
+ * Race lock: only 'pending'/'canceling' orders are refundable — a concurrent
+ * "code arrived" transition wins and this returns false. Webhook routes MUST
+ * use this instead of flipping status alone: a status-only refund strands the
+ * hold in `held` forever (same money-leak class as the H-1 SQL crash).
+ *
+ * Returns true if the refund was applied.
+ */
+export async function refundOrderHold(opts: {
+  orderId: string;
+  userId: string;
+  amountKobo: bigint;
+  reasonCode: string;
+  /** Terminal status to set. Defaults to "refunded"; pass "cancelled" for
+   *  provider-side rejections (status 8 in the SMS-Activate mapping). */
+  newStatus?: "refunded" | "cancelled";
+}): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const updated = await tx
+      .update(orders)
+      .set({
+        status: opts.newStatus ?? "refunded",
+        reasonCode: opts.reasonCode,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(orders.id, opts.orderId),
+          sql`${orders.status} IN ('pending', 'canceling')`,
+        ),
+      )
+      .returning({ id: orders.id });
+
+    if (updated.length === 0) return false; // race: order already terminal
+
+    const [wallet] = await tx
+      .select()
+      .from(wallets)
+      .where(eq(wallets.userId, opts.userId))
+      .for("update");
+
+    if (!wallet) {
+      console.error(`[refundOrderHold] No wallet for user ${opts.userId}`);
+      return false;
+    }
+
+    // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
+    // (PG 42725 "operator is not unique"). Wallet is row-locked FOR UPDATE.
+    const held = wallet.heldKobo as bigint;
+    const available = wallet.availableKobo as bigint;
+    await tx
+      .update(wallets)
+      .set({
+        heldKobo: held > opts.amountKobo ? held - opts.amountKobo : 0n,
+        availableKobo: available + opts.amountKobo,
+        updatedAt: new Date(),
+      })
+      .where(eq(wallets.id, wallet.id));
+
+    await appendLedgerEntry(tx, {
+      walletId: wallet.id,
+      type: "release",
+      amountKobo: opts.amountKobo,
+      reasonCode: opts.reasonCode as any,
+      referenceId: opts.orderId,
+      referenceType: "order",
+    });
+
+    return true;
   });
 }
 

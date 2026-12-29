@@ -33,6 +33,14 @@ async function SignInContent({
       ? rawCallback
       : undefined;
 
+  // Google OAuth failures bounce back here with ?error=google_oauth — show a
+  // friendly message instead of the raw code.
+  const rawError = typeof params.error === "string" ? params.error : null;
+  const initialError =
+    rawError === "google_oauth"
+      ? "Google sign-in could not be completed. Please try again or use email."
+      : rawError;
+
   return (
     <AuthShell
       title="Welcome back"
@@ -49,6 +57,7 @@ async function SignInContent({
       <SignInForm
         siteKey={process.env.TURNSTILE_SITE_KEY ?? ""}
         callbackURL={callbackURL}
+        initialError={initialError}
       />
     </AuthShell>
   );

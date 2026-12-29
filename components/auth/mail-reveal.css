@@ -1,0 +1,219 @@
+.allotp-mail-reveal {
+  position: relative;
+  width: 120px;
+  height: 112px;
+  margin: 0 auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.allotp-mail-reveal:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 4px;
+  border-radius: 12px;
+}
+
+.allotp-mail-shadow {
+  position: absolute;
+  left: 20px;
+  bottom: 4px;
+  width: 80px;
+  height: 10px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(15, 23, 42, 0.14) 0%,
+    rgba(15, 23, 42, 0) 72%
+  );
+  transform-origin: center;
+  animation: allotp-shadow 5.2s linear infinite;
+}
+
+/* Layer 1: Envelope back wall (includes mouth edge behind rising card) */
+.allotp-mail-back {
+  position: absolute;
+  left: 12px;
+  top: 40px;
+  width: 96px;
+  height: 60px;
+  z-index: 1;
+}
+
+/* Layer 1: Rear open flap (folds upward behind rising card) */
+.allotp-mail-flap-open {
+  position: absolute;
+  left: 12px;
+  top: 5px;
+  width: 96px;
+  height: 36px;
+  z-index: 1;
+  transform-origin: 50% 97.2%;
+  will-change: transform, opacity;
+  animation: allotp-flap-open 5.2s linear infinite;
+}
+
+/* Layer 2: Rising AllOTP letter card */
+.allotp-mail-card {
+  position: absolute;
+  left: 21px;
+  top: 41px;
+  width: 78px;
+  height: 58px;
+  z-index: 2;
+  will-change: transform;
+  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.08));
+  animation: allotp-card-rise 5.2s linear infinite;
+}
+
+/* Layer 3: Front V-pocket (side wings + bottom fold, no top horizontal line) */
+.allotp-mail-front {
+  position: absolute;
+  left: 12px;
+  top: 40px;
+  width: 96px;
+  height: 60px;
+  z-index: 3;
+}
+
+/* Layer 4: Closed outer flap (fully invisible before card begins rising) */
+.allotp-mail-flap-closed {
+  position: absolute;
+  left: 12px;
+  top: 40px;
+  width: 96px;
+  height: 36px;
+  z-index: 4;
+  transform-origin: center top;
+  will-change: transform, opacity;
+  animation: allotp-flap-closed 5.2s linear infinite;
+}
+
+.allotp-mail-reveal[data-paused="true"] .allotp-mail-shadow,
+.allotp-mail-reveal[data-paused="true"] .allotp-mail-flap-open,
+.allotp-mail-reveal[data-paused="true"] .allotp-mail-card,
+.allotp-mail-reveal[data-paused="true"] .allotp-mail-flap-closed {
+  animation-play-state: paused;
+}
+
+/* Front flap folds up to crease (14%–24.9%), vanishes during open phase, returns at 89%–96% */
+@keyframes allotp-flap-closed {
+  0%,
+  14% {
+    transform: scaleY(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+  24.9% {
+    transform: scaleY(0.01);
+    opacity: 1;
+  }
+  25%,
+  88.9% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  89% {
+    transform: scaleY(0.01);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  }
+  96%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* Rear flap unfolds upward once front flap is completely hidden */
+@keyframes allotp-flap-open {
+  0%,
+  24.9% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  25% {
+    transform: scaleY(0.01);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  }
+  35%,
+  82% {
+    transform: scaleY(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+  88.9% {
+    transform: scaleY(0.01);
+    opacity: 1;
+  }
+  89%,
+  100% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+}
+
+/* Letter card rises smoothly at 27%–45%, rests open, tucks back before rear flap closes */
+@keyframes allotp-card-rise {
+  0%,
+  27% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  45% {
+    transform: translateY(-26px);
+    animation-timing-function: ease-in-out;
+  }
+  58% {
+    transform: translateY(-28.5px);
+    animation-timing-function: ease-in-out;
+  }
+  70% {
+    transform: translateY(-26px);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  81%,
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes allotp-shadow {
+  0%,
+  27%,
+  81%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.9;
+  }
+  45%,
+  70% {
+    transform: scaleX(0.92);
+    opacity: 0.65;
+  }
+}
+
+/* Honor reduced-motion preferences by locking onto the crisp open reveal frame */
+@media (prefers-reduced-motion: reduce) {
+  .allotp-mail-shadow,
+  .allotp-mail-flap-open,
+  .allotp-mail-card,
+  .allotp-mail-flap-closed {
+    animation: none;
+  }
+
+  .allotp-mail-flap-closed {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+
+  .allotp-mail-flap-open {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+
+  .allotp-mail-card {
+    transform: translateY(-26px);
+  }
+}

@@ -161,11 +161,15 @@ async function captureSmmOrder(order: typeof schema.smmOrders.$inferSelect): Pro
       .for("update");
     if (!wallet) return;
 
-    // Move held → captured (reduce held; held is no longer outstanding)
+    // Move held → captured (reduce held; held is no longer outstanding).
+    // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
+    // (PG 42725 "operator is not unique"). Wallet is row-locked FOR UPDATE.
+    const held = wallet.heldKobo as bigint;
+    const amount = order.chargedKobo as bigint;
     await tx
       .update(schema.wallets)
       .set({
-        heldKobo: sql`GREATEST(${wallet.heldKobo} - ${order.chargedKobo}, 0)`,
+        heldKobo: held > amount ? held - amount : 0n,
         updatedAt: new Date(),
       })
       .where(eq(schema.wallets.id, wallet.id));
@@ -232,12 +236,16 @@ async function partialRefundSmmOrder(
       .for("update");
     if (!wallet) return;
 
-    // Release the full hold, then refund the partial amount to available
+    // Release the full hold, then refund the partial amount to available.
+    // Typed-JS math via .set() (raw sql`${bigintValue}` → PG 42725). Wallet
+    // is row-locked FOR UPDATE.
+    const held = wallet.heldKobo as bigint;
+    const available = wallet.availableKobo as bigint;
     await tx
       .update(schema.wallets)
       .set({
-        heldKobo: sql`GREATEST(${wallet.heldKobo} - ${chargedKobo}, 0)`,
-        availableKobo: sql`${wallet.availableKobo} + ${refundKobo}`,
+        heldKobo: held > chargedKobo ? held - chargedKobo : 0n,
+        availableKobo: available + refundKobo,
         updatedAt: new Date(),
       })
       .where(eq(schema.wallets.id, wallet.id));
@@ -301,11 +309,16 @@ async function fullRefundSmmOrder(
       .for("update");
     if (!wallet) return;
 
+    // Typed-JS math via .set() (raw sql`${bigintValue}` → PG 42725). Wallet
+    // is row-locked FOR UPDATE.
+    const held = wallet.heldKobo as bigint;
+    const available = wallet.availableKobo as bigint;
+    const amount = order.chargedKobo as bigint;
     await tx
       .update(schema.wallets)
       .set({
-        heldKobo: sql`GREATEST(${wallet.heldKobo} - ${order.chargedKobo}, 0)`,
-        availableKobo: sql`${wallet.availableKobo} + ${order.chargedKobo}`,
+        heldKobo: held > amount ? held - amount : 0n,
+        availableKobo: available + amount,
         updatedAt: new Date(),
       })
       .where(eq(schema.wallets.id, wallet.id));

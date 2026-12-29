@@ -149,6 +149,17 @@ function handlePurchaseSms(req, res, form) {
   const quantity = parseInt(form.quantity ?? "1", 10);
   const maxPrice = form.max_price ? parseFloat(form.max_price) : null;
 
+  // Guard: parseInt("abc") → NaN used to poison state.balance via the
+  // deduction below (NaN.toFixed(2) = "NaN" broke getBalance parsing for the
+  // container's whole lifetime — DAST hit this via the pre-M-2 NaN-quantity
+  // path). Reject garbage orders instead of corrupting shared state.
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+    const err = { success: 0, type: "INCORRECT_DATA", message: "Invalid quantity" };
+    if (idempotencyKey) state.idempotencyKeys.delete(idempotencyKey); // success:0 does NOT consume key
+    sendJson(res, err, 400);
+    return;
+  }
+
   if (!service) {
     const err = { success: 0, type: "MISSING_PARAMETER", message: "Missing required parameter: service" };
     if (idempotencyKey) state.idempotencyKeys.delete(idempotencyKey); // success:0 does NOT consume key

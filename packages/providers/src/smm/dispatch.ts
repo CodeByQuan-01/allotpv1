@@ -310,11 +310,15 @@ async function releaseSmHold(
       .for("update");
     if (!wallet) return;
 
+    // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
+    // (PG 42725 "operator is not unique"). Wallet is row-locked FOR UPDATE.
+    const held = wallet.heldKobo as bigint;
+    const available = wallet.availableKobo as bigint;
     await tx
       .update(schema.wallets)
       .set({
-        heldKobo: sql`GREATEST(${wallet.heldKobo} - ${amountKobo}, 0)`,
-        availableKobo: sql`${wallet.availableKobo} + ${amountKobo}`,
+        heldKobo: held > amountKobo ? held - amountKobo : 0n,
+        availableKobo: available + amountKobo,
         updatedAt: new Date(),
       })
       .where(eq(schema.wallets.id, walletId));

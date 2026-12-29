@@ -43,13 +43,25 @@ export function rateLimit(
   };
 }
 
-/** Best-effort client IP from proxy headers (Vercel / Cloudflare / generic). */
+/**
+ * Client IP for rate-limit buckets (M-5, DAST 2026-12-29).
+ *
+ * Trust order = authoritative platform headers FIRST:
+ *   1. cf-connecting-ip        — set by the Cloudflare edge (authoritative
+ *                                behind the CF tunnel; clients CANNOT spoof it
+ *                                through CF)
+ *   2. x-vercel-forwarded-for  — set by Vercel's edge (platform-managed)
+ *   3. x-forwarded-for         — LAST RESORT (generic proxies / local dev).
+ *                                Its first entry is client-controllable, so it
+ *                                must never outrank the platform headers —
+ *                                rotating XFF used to defeat per-IP buckets.
+ */
 export function clientIp(headers: Headers): string {
+  const cf = headers.get("cf-connecting-ip");
+  if (cf) return cf.trim();
+  const vercel = headers.get("x-vercel-forwarded-for");
+  if (vercel) return vercel.split(",")[0].trim();
   const xff = headers.get("x-forwarded-for");
   if (xff) return xff.split(",")[0].trim();
-  return (
-    headers.get("x-vercel-forwarded-for")?.split(",")[0].trim() ||
-    headers.get("cf-connecting-ip") ||
-    "unknown"
-  );
+  return "unknown";
 }

@@ -35,8 +35,19 @@ export async function POST(req: NextRequest) {
       // 400 for invalid signature (Bachs-style); SMSPool retries on non-2xx
       return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
     }
+  } else if (process.env.NODE_ENV === "production") {
+    // M-3: FAIL CLOSED. An unconfigured secret in production must never
+    // disable auth — that handed unauthenticated callers the ability to
+    // complete/refund orders. Dev (mocks) still skips verification.
+    console.error(
+      "[SMSPool Webhook] SMSPOOL_WEBHOOK_SECRET not set — rejecting (fail closed)",
+    );
+    return NextResponse.json(
+      { error: "Webhook auth not configured" },
+      { status: 503 },
+    );
   }
-  // If SMSPOOL_WEBHOOK_SECRET is not set (dev), skip verification but log
+  // Dev without a secret: skip verification (the local mock doesn't sign).
 
   // 3. Dedupe via X-SMSPool-Event-Id
   const eventId = req.headers.get("x-smspool-event-id");
@@ -269,24 +280,31 @@ async function releaseHoldAndRefund(
   tx: any,
   order: typeof schema.orders.$inferSelect,
 ): Promise<void> {
-  // Find the user's wallet
+  // Find the user's wallet — row-locked (FOR UPDATE) so the
+  // read-modify-write below is race-safe, matching every other refund path.
   const [wallet] = await tx
     .select()
     .from(schema.wallets)
     .where(eq(schema.wallets.userId, order.userId))
-    .limit(1);
+    .limit(1)
+    .for("update");
 
   if (!wallet) {
     console.error(`[SMSPool Webhook] No wallet for user ${order.userId}`);
     return;
   }
 
-  // Release the hold: move held_kobo back to available_kobo
+  // Release the hold: move held_kobo back to available_kobo. Typed-JS math
+  // via .set() — raw sql`${bigintValue}` sends untyped params (PG 42725
+  // "operator is not unique").
+  const held = wallet.heldKobo as bigint;
+  const available = wallet.availableKobo as bigint;
+  const amount = order.chargedKobo as bigint;
   await tx
     .update(schema.wallets)
     .set({
-      heldKobo: sql`GREATEST(${wallet.heldKobo} - ${order.chargedKobo}, 0)`,
-      availableKobo: sql`${wallet.availableKobo} + ${order.chargedKobo}`,
+      heldKobo: held > amount ? held - amount : 0n,
+      availableKobo: available + amount,
       updatedAt: new Date(),
     })
     .where(eq(schema.wallets.id, wallet.id));

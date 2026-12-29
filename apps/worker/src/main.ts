@@ -1,0 +1,55 @@
+import {
+  startPollOrdersWorker,
+  startPollBalancesWorker,
+  startReconcileDepositsWorker,
+  startPollSmmOrdersWorker,
+} from "./index";
+
+/**
+ * Worker entrypoint (M-6, DAST 2026-12-29): `apps/worker`'s start script
+ * pointed here but the file never existed — workers could not start anywhere.
+ *
+ * Starts all four background loops in ONE process:
+ *   - poll-orders        (5s tick)  delivery polling + timeout auto-refunds
+ *   - poll-balances      (10m tick) provider balance refresh (waterfall fuel)
+ *   - reconcile-deposits         stuck/expired deposit reconciliation
+ *   - poll-smorders             SMM delivery polling + partial/full refunds
+ *
+ * Run it under Doppler so secrets never touch disk (docs/12 §4.2):
+ *   doppler run -- pnpm --filter @allotp/worker start
+ *
+ * Host requirement: any persistent process host (Azure VM / this Mac).
+ * Vercel serverless CANNOT run these (docs/11 §8) — webhooks carry the
+ * happy path; this is the rescue path for everything else.
+ */
+function main(): void {
+  if (!process.env.DATABASE_URL) {
+    console.error("[worker] DATABASE_URL is not set — exiting.");
+    process.exit(1);
+  }
+
+  console.log("[worker] starting AllOTP background workers…");
+  startPollOrdersWorker();
+  startPollBalancesWorker();
+  startReconcileDepositsWorker();
+  startPollSmmOrdersWorker();
+  console.log("[worker] all 4 workers started.");
+
+  // One bad tick must never kill the whole process.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[worker] unhandled rejection (kept running):", reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[worker] uncaught exception (kept running):", err);
+  });
+
+  // Clean shutdown for docker stop / systemd.
+  const shutdown = (signal: string) => {
+    console.log(`[worker] ${signal} received — exiting.`);
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+}
+
+main();

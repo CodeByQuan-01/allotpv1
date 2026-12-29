@@ -163,8 +163,9 @@ export async function dispatchOtpOrder(params: {
 /**
  * Release a hold and refund to the non-withdrawable wallet.
  * Used on pre-dispatch failure or auto-refund.
+ * Exported for the H-1 regression test (real-PG held→available math).
  */
-async function releaseHold(
+export async function releaseHold(
   orderId: string,
   walletId: string,
   amountKobo: bigint,
@@ -179,12 +180,17 @@ async function releaseHold(
 
     if (!wallet) return;
 
-    // Move held → available
+    // Move held → available. Compute in JS and pass via .set() so drizzle
+    // sends TYPED bigint params — raw sql`${bigintValue}` interpolates
+    // untyped params and PG throws 42725 "operator is not unique". The wallet
+    // is row-locked FOR UPDATE above, so this read-modify-write is race-safe.
+    const held = wallet.heldKobo as bigint;
+    const available = wallet.availableKobo as bigint;
     await tx
       .update(schema.wallets)
       .set({
-        heldKobo: sql`GREATEST(${wallet.heldKobo} - ${amountKobo}, 0)`,
-        availableKobo: sql`${wallet.availableKobo} + ${amountKobo}`,
+        heldKobo: held > amountKobo ? held - amountKobo : 0n,
+        availableKobo: available + amountKobo,
         updatedAt: new Date(),
       })
       .where(eq(schema.wallets.id, walletId));

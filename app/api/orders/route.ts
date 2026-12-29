@@ -22,10 +22,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const limit = Math.min(
-    Number(req.nextUrl.searchParams.get("limit") ?? 50),
-    200,
-  );
+  // M-2: Number("abc") → NaN silently flowed into .limit(); validate first.
+  const rawLimit = Number(req.nextUrl.searchParams.get("limit") ?? 50);
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), 200)
+      : 50;
 
   const rows = await db
     .select({
@@ -100,7 +102,16 @@ export async function POST(req: NextRequest) {
   if (!serviceKey) {
     return NextResponse.json({ error: "serviceKey is required" }, { status: 400 });
   }
-  const quantity = Math.max(1, Math.min(Number(body.quantity ?? 1), 20));
+  // M-2: NaN quantity used to flow into dispatch (500 + stranded hold before
+  // the H-1 fix). Validate BEFORE any wallet hold is placed.
+  const rawQuantity = Number(body.quantity ?? 1);
+  if (!Number.isFinite(rawQuantity) || rawQuantity < 1) {
+    return NextResponse.json(
+      { error: "quantity must be a positive integer" },
+      { status: 400 },
+    );
+  }
+  const quantity = Math.min(Math.floor(rawQuantity), 20);
 
   // Resolve the curated catalog service.
   const [service] = await db

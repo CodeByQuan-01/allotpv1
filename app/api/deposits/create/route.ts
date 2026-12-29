@@ -40,7 +40,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const amountKobo = BigInt(body.amountKobo ?? 0);
+  // 2b. Validate BEFORE BigInt conversion (M-1: BigInt("abc") and BigInt(1.5)
+  // throw RangeError → uncaught 500 with an empty body). Accept digits-only
+  // kobo strings or safe integers; anything else is a clean 400.
+  const rawAmount = body.amountKobo;
+  const amountValid =
+    rawAmount !== undefined &&
+    (typeof rawAmount === "string"
+      ? /^\d+$/.test(rawAmount)
+      : typeof rawAmount === "number" && Number.isSafeInteger(rawAmount) && rawAmount >= 0);
+  if (!amountValid) {
+    return NextResponse.json(
+      { error: "amountKobo must be a non-negative integer (kobo)" },
+      { status: 400 },
+    );
+  }
+  const amountKobo = BigInt(rawAmount);
 
   if (amountKobo < MINIMUM_DEPOSIT_KOBO) {
     return NextResponse.json(
