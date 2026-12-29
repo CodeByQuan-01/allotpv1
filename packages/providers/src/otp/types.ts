@@ -86,8 +86,14 @@ export const FAILOVER_ERROR_TYPES: ReadonlySet<ProviderErrorType> = new Set([
 export interface BuyNumberParams {
   /** Numeric country code (Tiger SMS: country=any returns BAD_COUNTRY). */
   country: number;
-  /** Service/app identifier (provider-specific). */
+  /** Service/app identifier (provider-specific). Used when servicesByProvider is absent. */
   service: string;
+  /**
+   * Per-provider service IDs for the SAME app (they differ across HeroSMS /
+   * Tiger SMS / SMSPool). The waterfall picks the entry for the tier it is
+   * dispatching to; falls back to `service` when a tier has no mapping.
+   */
+  servicesByProvider?: Partial<Record<OtpProviderName, string>>;
   /** Max price in provider minor units (USD cents for all OTP providers). */
   maxPriceMinor?: number;
   /** Request quantity (SMSPool: 1–20 whole number). */

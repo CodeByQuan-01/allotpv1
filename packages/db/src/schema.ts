@@ -233,6 +233,27 @@ export const smmServices = pgTable("smm_services", {
     .notNull(),
 });
 
+// --- Phase 4: OTP service catalog (curated; per-provider service IDs) ---
+
+export const otpServices = pgTable("otp_services", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  serviceKey: text("service_key").notNull().unique(), // e.g. "whatsapp"
+  displayName: text("display_name").notNull(),
+  countryCode: integer("country_code").notNull().default(0), // 234 = NG; 0 = any
+  tier: text("tier").notNull().default("standard"), // standard | premium
+  herosmsServiceId: text("herosms_service_id"), // HeroSMS (OTP-A)
+  tigersmsServiceId: text("tigersms_service_id"), // Tiger SMS (OTP-B)
+  smspoolService: text("smspool_service"), // SMSPool (OTP-C)
+  upstreamCostCents: integer("upstream_cost_cents").notNull(), // integer USD cents
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
 export const smmOrders = pgTable("smm_orders", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: text("user_id")

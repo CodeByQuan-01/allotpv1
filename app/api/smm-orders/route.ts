@@ -1,0 +1,195 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { db, schema, resolvePricing } from "@allotp/db";
+import { dispatchSmmOrder, orderCostMicroUsd } from "@allotp/providers";
+import { eq, desc, and } from "drizzle-orm";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
+import { getOrCreateWallet } from "@/lib/wallet";
+
+/**
+ * GET /api/smm-orders — the user's SMM order history.
+ *
+ * ANONYMIZATION (docs §1): never returns provider names (JAP / MoreThanPanel),
+ * upstream rates, or landed costs. Only customer-facing fields.
+ */
+export async function GET(req: NextRequest) {
+  const session = await auth.api.getSession({ headers: req.headers });
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const limit = Math.min(
+    Number(req.nextUrl.searchParams.get("limit") ?? 50),
+    200,
+  );
+
+  const rows = await db
+    .select({
+      id: schema.smmOrders.id,
+      status: schema.smmOrders.status,
+      metric: schema.smmOrders.metric,
+      link: schema.smmOrders.link,
+      quantity: schema.smmOrders.quantity,
+      chargedKobo: schema.smmOrders.chargedKobo,
+      refundedKobo: schema.smmOrders.refundedKobo,
+      reasonCode: schema.smmOrders.reasonCode,
+      createdAt: schema.smmOrders.createdAt,
+      updatedAt: schema.smmOrders.updatedAt,
+    })
+    .from(schema.smmOrders)
+    .where(eq(schema.smmOrders.userId, session.user.id))
+    .orderBy(desc(schema.smmOrders.createdAt))
+    .limit(limit);
+
+  return NextResponse.json({
+    orders: rows.map((o) => ({
+      id: o.id,
+      status: o.status,
+      metric: o.metric,
+      link: o.link,
+      quantity: (o.quantity as bigint).toString(),
+      chargedKobo: (o.chargedKobo as bigint).toString(),
+      refundedKobo:
+        o.refundedKobo != null ? (o.refundedKobo as bigint).toString() : null,
+      reasonCode: o.reasonCode,
+      createdAt: o.createdAt.toISOString(),
+      updatedAt: o.updatedAt.toISOString(),
+    })),
+  });
+}
+
+/**
+ * POST /api/smm-orders — create + dispatch an SMM order.
+ *
+ * Flow: auth → emailVerified → rate limit → resolve curated service →
+ * pricing (BigInt) → dispatchSmmOrder (validates link + overlap, holds,
+ * SMM-A → SMM-B waterfall).
+ *
+ * Body: { smmServiceId: string (uuid), link: string, quantity: number }
+ */
+export async function POST(req: NextRequest) {
+  const session = await auth.api.getSession({ headers: req.headers });
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (!session.user.emailVerified) {
+    return NextResponse.json(
+      { error: "Email not verified. Check your inbox for the verification link." },
+      { status: 403 },
+    );
+  }
+
+  const ip = clientIp(req.headers);
+  const perUser = rateLimit(`smm-orders:user:${session.user.id}`, 10);
+  const perIp = rateLimit(`smm-orders:ip:${ip}`, 30);
+  if (!perUser.ok || !perIp.ok) {
+    return NextResponse.json(
+      { error: "Too many requests. Slow down." },
+      { status: 429, headers: { "Retry-After": String(Math.max(perUser.retryAfterSec, perIp.retryAfterSec)) } },
+    );
+  }
+
+  let body: { smmServiceId?: string; link?: string; quantity?: number };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const { smmServiceId, link } = body;
+  const quantity = Math.floor(Number(body.quantity ?? 0));
+  if (!smmServiceId || !link || !Number.isFinite(quantity) || quantity <= 0) {
+    return NextResponse.json(
+      { error: "smmServiceId, link, and a positive quantity are required" },
+      { status: 400 },
+    );
+  }
+
+  // Resolve the curated service (v1: Default type only, active).
+  const [service] = await db
+    .select()
+    .from(schema.smmServices)
+    .where(
+      and(
+        eq(schema.smmServices.id, smmServiceId),
+        eq(schema.smmServices.isActive, true),
+        eq(schema.smmServices.type, "Default"),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    return NextResponse.json({ error: "Unknown service" }, { status: 404 });
+  }
+  if (service.japServiceId == null || service.moreThanPanelServiceId == null) {
+    // Not fully curated across both panels — can't dispatch with failover.
+    return NextResponse.json(
+      { error: "Service not available for ordering yet" },
+      { status: 422 },
+    );
+  }
+
+  // Tier: refill-enabled / high-retention services price as premium (docs §4.5).
+  const tier = service.refill ? "premium" : ("standard" as const);
+  const rateMicroUsd = (service.rateMicroUsd as bigint) ?? 0n;
+  const costMicroUsd = orderCostMicroUsd(rateMicroUsd, BigInt(quantity));
+
+  let pricing;
+  try {
+    pricing = await resolvePricing({
+      category: "smm",
+      tier,
+      upstreamCostMicroUsd: costMicroUsd,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes("price_guard_exceeded")) {
+      return NextResponse.json({ error: "price_guard_exceeded" }, { status: 422 });
+    }
+    console.error("[smm-orders] pricing failed:", e);
+    return NextResponse.json({ error: "Pricing unavailable" }, { status: 503 });
+  }
+
+  const wallet = await getOrCreateWallet(session.user.id);
+
+  try {
+    const result = await dispatchSmmOrder({
+      userId: session.user.id,
+      walletId: wallet.id,
+      metric: service.metric,
+      link,
+      quantity,
+      japServiceId: service.japServiceId,
+      moreThanPanelServiceId: service.moreThanPanelServiceId,
+      japRateMicroUsd: rateMicroUsd,
+      moreThanPanelRateMicroUsd: rateMicroUsd,
+      fxRateMicroNgN: pricing.fxRateMicroNgN,
+      spreadBps: pricing.spreadBps,
+      pricingTier: pricing.pricingTier,
+      pricingRuleId: pricing.pricingRuleId,
+      flatFeeKobo: pricing.flatFeeKobo,
+      markupBps: pricing.markupBps,
+    });
+
+    return NextResponse.json({
+      orderId: result.orderId,
+      status: "pending",
+      chargedKobo: result.chargedKobo,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.toLowerCase().includes("invalid link") || msg.toLowerCase().includes("link validation")) {
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
+    if (msg.toLowerCase().includes("active order already exists")) {
+      return NextResponse.json({ error: "An active order already exists for this link + metric" }, { status: 409 });
+    }
+    if (msg.includes("Insufficient wallet balance")) {
+      return NextResponse.json({ error: "Insufficient wallet balance" }, { status: 402 });
+    }
+    if (msg.includes("Quantity less than minimal") || msg.includes("Quantity more than maximum")) {
+      return NextResponse.json({ error: "Quantity out of range for this service" }, { status: 400 });
+    }
+    console.error("[smm-orders] dispatch failed:", e);
+    return NextResponse.json({ error: "Order failed" }, { status: 500 });
+  }
+}

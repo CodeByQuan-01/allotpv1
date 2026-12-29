@@ -200,7 +200,12 @@ export async function routeThroughWaterfall(
 
     // --- Dispatch to this provider ---
     try {
-      const bought = await provider.buyNumber(params);
+      // Use the tier-specific service ID for this app (they differ per provider).
+      const providerService = params.servicesByProvider?.[name];
+      const effectiveParams = providerService
+        ? { ...params, service: providerService }
+        : params;
+      const bought = await provider.buyNumber(effectiveParams);
       recordSuccess(name);
       return { bought, hops };
     } catch (error) {

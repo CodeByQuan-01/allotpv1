@@ -69,6 +69,20 @@ export const auth = betterAuth({
       });
     },
   },
+  // Google OAuth — enabled ONLY when both credentials are present, so it turns
+  // on cleanly at launch with zero refactor (docs §5). Google vouches for the
+  // email, so Google sign-ups are treated as email-verified (satisfies the
+  // emailVerified gate for deposits/orders without a separate verify email).
+  socialProviders: {
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID ?? "",
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+      enabled: Boolean(
+        process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
+      ),
+      disableSignUpEmailVerification: true,
+    },
+  },
   plugins: [
     admin({
       defaultRole: "user",
