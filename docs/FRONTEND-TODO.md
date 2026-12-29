@@ -35,16 +35,44 @@
 - [x] Nav + hero CTAs now real `<Link>`s to `/sign-up` / `/sign-in` (were dead `/auth/*` routes)
 - [ ] (deferred) shared password-strength meter — forms validate min-8 inline for now
 
-## Phase B — Wallet & deposits
+## Phase B — Dashboard, wallet & deposits — ✅ BUILT + VERIFIED (Dec 29)
 
-- [ ] `/wallet` (or dashboard) — available + held balance (kobo → ₦), CTA to deposit · **[PENDING API]** `GET /api/wallet`
-- [ ] `/deposit` — amount input with **₦1,000 min** client-side validation, fee disclosure line
-      ("₦2,000.00 + ₦30.00 fee = ₦2,030.00 total", note "fee calculated at checkout"),
-      "Proceed to payment" → redirect to Bachs `checkout_url` · ✅ `POST /api/deposits/create`
-- [ ] `/deposit/success` — reads `?checkout_id=`, shows "awaiting confirmation", polls deposit status
-      until `succeeded` · **[PENDING API]** `GET /api/deposits/:id`
-- [ ] `/deposit/history` — table (amount, status, fee, date) · **[PENDING API]** `GET /api/deposits`
-- [ ] Wallet balance display component reused in nav/header (available + held)
+> Integration results: `next build` green; all pages 200; live session test
+> passed for `GET /api/wallet` (`{availableKobo, heldKobo}` — exact shape match)
+> and `GET /api/deposits` (`{deposits: []}`). Deposit **create** blocked only by
+> empty `BACHS_SECRET_KEY` (config — BACKEND-ISSUES #2). `GET /api/deposits/:id`
+> still missing (success page mock-fallbacks honestly — BACKEND-ISSUES #3).
+> Code reviewed line-by-line: BigInt money math, snake_case PATCH bodies,
+> `:user-invalid` a11y pattern, Suspense/Cache-Components compliance — all clean.
+
+Original scope (all done):
+
+Owner directive Dec 29: build everything that has a live API. Live: `POST /api/deposits/create`
+(`{amountKobo}` → `{depositId, checkoutUrl, expiresAt}`; 401 unauth, 403 unverified, 400 min ₦1,000).
+PENDING (mock-fallback with demo flag): `GET /api/wallet`, `GET /api/deposits`, `GET /api/deposits/:id`.
+
+- [x] `lib/api-client.ts` — typed fetch helpers; on 404 fall back to mock + `mocked` flag (wallet/deposits now LIVE and shape-matched; `:id` still mocks)
+- [x] `/dashboard` — post-signin hub: greeting, balance card, quick actions, empty-state activity
+- [x] `/wallet` — available + held (kobo → ₦, tabular-nums), deposit CTA · ✅ LIVE `GET /api/wallet`
+- [x] `/deposit` — amount input, **₦1,000 min** client validation, fee disclosure
+      (1.5% capped ₦2,000 estimate + "fee calculated at checkout"), Proceed → `checkout_url` · ✅ LIVE
+      (create itself blocked on BACHS_SECRET_KEY config — BACKEND-ISSUES #2)
+- [x] `/deposit/success` — reads `?deposit_id=`/`?checkout_id=`, "awaiting confirmation" + 5s×24 poll · polls `GET /api/deposits/:id` (missing → honest mock — BACKEND-ISSUES #3)
+- [x] `/deposit/history` — deposits table · ✅ LIVE `GET /api/deposits`
+- [x] Session-aware nav (Dashboard/Account when signed in) + sign-in redirect → `/dashboard`
+- [x] Client-side auth guards on dashboard/wallet/history (redirect → /sign-in?callbackURL=); /deposit handles 401 inline by design
+
+## Orders wave — NEW APIs landed Dec 29 (not yet built)
+
+`GET`+`POST /api/orders` and `GET`+`POST /api/smm-orders` are LIVE (anonymized,
+rate-limited, emailVerified-gated). Catalog endpoints still missing (BACKEND-ISSUES #4).
+
+- [ ] `/orders` — OTP order history from `GET /api/orders` (statuses per docs/10 §4:
+      pending countdown, received = copyable OTP code, partial/refund reasons, needs_reconcile)
+- [ ] `/orders` SMM tab — "Still Dropping" progress bar from `GET /api/smm-orders`
+- [ ] Purchase flows (`POST /api/orders`, `/api/smm-orders`) — BLOCKED until catalog
+      endpoints land (no way to discover serviceKey/country/min-max/price)
+- [ ] Wire dashboard "Orders" quick-action tile (currently "coming soon") to `/orders`
 
 ## Phase C — Legal pages
 
@@ -94,11 +122,24 @@
 - [ ] Slow-mobile-data pass: minimal JS on landing, server-rendered catalogs
 - [ ] "Rates By Exchange Rate API" attribution link on pages showing FX-derived prices
 
+## Phase 6 — Overwatch console (GO given by owner Dec 29 — subagent B)
+
+All 6 API routes are LIVE (contracts read from source; all gated by `requireOverwatch`:
+session + role ∈ {support,finance,owner} + twoFactorEnabled). Dark slate theme, pinned KPI strip.
+
+- [ ] `app/overwatch/layout.tsx` — dark theme wrapper + client-side role/2FA guard + pinned KPI live strip (poll ~30s) · ✅ `GET /api/overwatch/kpi`
+- [ ] Solvency & Runway card (User Liability, Provider Float w/ per-provider USD cents, Realized Net Profit breakdown, do-not-withdraw-below banner) · ✅ `GET /api/overwatch/solvency`
+- [ ] Refunds & Failed Orders — filterable (type/status/date/limit) + **CSV export** (API `?format=csv`) · ✅ `GET /api/overwatch/refunds`
+- [ ] FX & Repricing — spread_bps / manual override / base rate form (**PATCH**), effective rate + stale-24h warning, preview calculator table ($0.20/$0.50/$1/$5 w/ costGuardOk), pricing tiers **read-only** (⚠️ no tier PATCH endpoint exists — flag gap) · ✅ `GET/PATCH /api/overwatch/fx`
+- [ ] Provider Toggles — per-provider enabled switch + mode override select (mock/live_test/live/env), circuit-breaker + balance-staleness indicators · ✅ `GET/PATCH /api/overwatch/providers`
+- [ ] Audit Log — filterable (provider/reason/date) + pagination (limit/offset/total) · ✅ `GET /api/overwatch/audit`
+- [ ] Provider names ARE allowed here (internal console) — never on customer surfaces
+
 ## Blocked / waiting on backend (do NOT build yet)
 
 - [ ] **Rentals** `/rentals` — wait for Phase 4b (`RentProvider`)
-- [ ] **Overwatch admin** `/overwatch/*` — wait for Phase 6 (dark slate, KPI live strip,
-      Solvency & Runway, Refunds & Failed Orders + CSV export, FX & Repricing,
-      Provider Toggles, Audit Log)
-- [ ] Deposit-history/success polling — **[PENDING API]** until `GET /api/deposits*` lands
-      (build UI with mocks meanwhile, flag as mocked)
+- [ ] Customer orders/services/SMM screens — routes still PENDING (`/api/orders`, `/api/services`,
+      `/api/smm-orders`, `/api/smm/services`); build when they land (mock-first per docs/10 §0 if needed)
+- [ ] Deposit-history/success live polling — **[PENDING API]** until `GET /api/deposits*` lands
+      (mock-fallback meanwhile, flagged in UI)
+- [ ] Overwatch pricing-tier editing — no PATCH endpoint for `pricing_rules` yet (display-only for now)

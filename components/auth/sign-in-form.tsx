@@ -22,7 +22,7 @@ import { MailReveal } from "@/components/auth/mail-reveal";
 
 type SignInFormProps = {
   siteKey: string;
-  /** Relative destination after sign-in. Defaults to "/". */
+  /** Relative destination after sign-in. Defaults to "/dashboard". */
   callbackURL?: string;
   /** Optional error forwarded from server page searchParams on OAuth redirect. */
   initialError?: string | null;
@@ -218,7 +218,7 @@ export function SignInForm({
   initialError = null,
 }: SignInFormProps) {
   const router = useRouter();
-  const safeCallbackURL = getSafeCallbackPath(callbackURL, "/");
+  const safeCallbackURL = getSafeCallbackPath(callbackURL, "/dashboard");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

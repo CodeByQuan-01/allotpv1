@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Hamburger, X } from "@phosphor-icons/react";
+import { authClient } from "@/lib/auth-client";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ const links = [
 export function Nav() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -25,6 +27,19 @@ export function Nav() {
 
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
+  }, []);
+
+  // Session-aware CTA: signed-in visitors get Dashboard/Account instead of
+  // Log In/Get Started. Renders signed-out first, then swaps once the
+  // cookie session resolves.
+  useEffect(() => {
+    let active = true;
+    authClient.getSession().then(({ data }) => {
+      if (active && data?.user) setSignedIn(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -63,18 +78,37 @@ export function Nav() {
               {link.label}
             </a>
           ))}
-          <Link
-            href="/sign-in"
-            className={cn(buttonVariants({ variant: "ghost" }), "text-[#2563EB]")}
-          >
-            Log In
-          </Link>
-          <Link
-            href="/sign-up"
-            className={cn(buttonVariants(), "bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
-          >
-            Get Started
-          </Link>
+          {signedIn ? (
+            <>
+              <Link
+                href="/account"
+                className={cn(buttonVariants({ variant: "ghost" }), "text-[#2563EB]")}
+              >
+                Account
+              </Link>
+              <Link
+                href="/dashboard"
+                className={cn(buttonVariants(), "bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+              >
+                Dashboard
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/sign-in"
+                className={cn(buttonVariants({ variant: "ghost" }), "text-[#2563EB]")}
+              >
+                Log In
+              </Link>
+              <Link
+                href="/sign-up"
+                className={cn(buttonVariants(), "bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+              >
+                Get Started
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -99,20 +133,41 @@ export function Nav() {
                 {link.label}
               </a>
             ))}
-            <Link
-              href="/sign-in"
-              className={cn(buttonVariants({ variant: "ghost" }), "w-full text-[#2563EB]")}
-              onClick={() => setOpen(false)}
-            >
-              Log In
-            </Link>
-            <Link
-              href="/sign-up"
-              className={cn(buttonVariants(), "w-full mt-1 bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
-              onClick={() => setOpen(false)}
-            >
-              Get Started
-            </Link>
+            {signedIn ? (
+              <>
+                <Link
+                  href="/account"
+                  className={cn(buttonVariants({ variant: "ghost" }), "w-full text-[#2563EB]")}
+                  onClick={() => setOpen(false)}
+                >
+                  Account
+                </Link>
+                <Link
+                  href="/dashboard"
+                  className={cn(buttonVariants(), "w-full mt-1 bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+                  onClick={() => setOpen(false)}
+                >
+                  Dashboard
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/sign-in"
+                  className={cn(buttonVariants({ variant: "ghost" }), "w-full text-[#2563EB]")}
+                  onClick={() => setOpen(false)}
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/sign-up"
+                  className={cn(buttonVariants(), "w-full mt-1 bg-[#2563EB] text-white hover:bg-[#1d4ed8]")}
+                  onClick={() => setOpen(false)}
+                >
+                  Get Started
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
