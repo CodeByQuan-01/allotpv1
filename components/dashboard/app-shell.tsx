@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/ssr";
+import { ArrowLeftIcon, CircleNotchIcon } from "@phosphor-icons/react/dist/ssr";
 import { cn } from "@/lib/utils";
 
 /**
@@ -54,11 +54,47 @@ export function AppShell({
   );
 }
 
-/** Full-screen loading state shown while the session guard resolves. */
-export function PageLoading() {
+/**
+ * Full-screen loading state shown while the session guard resolves.
+ * Brand-blue spinner + plain-language copy so the user knows what is
+ * happening instead of a bare "Loading…".
+ */
+export function PageLoading({
+  title = "Preparing your dashboard…",
+  subtitle = "Verifying your session and loading your wallet — this only takes a moment.",
+}: {
+  title?: string;
+  subtitle?: string;
+}) {
   return (
-    <div className="flex min-h-svh items-center justify-center bg-muted/40 font-sans">
-      <p className="text-sm text-muted-foreground">Loading…</p>
+    <div className="flex min-h-svh items-center justify-center bg-muted/40 px-4 font-sans">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex flex-col items-center gap-5 text-center"
+      >
+        <span
+          className="relative flex h-14 w-14 items-center justify-center"
+          aria-hidden="true"
+        >
+          {/* soft pulsing halo behind the spinner */}
+          <span className="absolute inset-0 animate-pulse rounded-full bg-[#2563EB]/10" />
+          <CircleNotchIcon
+            size={30}
+            weight="bold"
+            className="relative animate-spin text-[#2563EB]"
+          />
+        </span>
+        <div className="space-y-1.5">
+          <p className="text-sm font-semibold tracking-tight text-foreground">
+            {title}
+          </p>
+          <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+            {subtitle}
+          </p>
+        </div>
+        <span className="sr-only">Loading, please wait…</span>
+      </div>
     </div>
   );
 }

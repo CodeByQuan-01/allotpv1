@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { SignOut, UserCircle, EnvelopeSimple } from "@phosphor-icons/react";
+import { SignOut, UserCircle, EnvelopeSimple, CircleNotch } from "@phosphor-icons/react";
 import { authClient } from "@/lib/auth-client";
 import { getAuthErrorMessage } from "@/lib/auth-errors";
 import { Button } from "@/components/ui/button";
@@ -63,8 +63,33 @@ export default function AccountPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-svh items-center justify-center font-sans">
-        <p className="text-sm text-muted-foreground">Loading…</p>
+      <div className="flex min-h-svh items-center justify-center px-4 font-sans">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-col items-center gap-5 text-center"
+        >
+          <span
+            className="relative flex h-14 w-14 items-center justify-center"
+            aria-hidden="true"
+          >
+            <span className="absolute inset-0 animate-pulse rounded-full bg-[#2563EB]/10" />
+            <CircleNotch
+              size={30}
+              weight="bold"
+              className="relative animate-spin text-[#2563EB]"
+            />
+          </span>
+          <div className="space-y-1.5">
+            <p className="text-sm font-semibold tracking-tight">
+              Loading your account…
+            </p>
+            <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+              Verifying your session — this only takes a moment.
+            </p>
+          </div>
+          <span className="sr-only">Loading, please wait…</span>
+        </div>
       </div>
     );
   }
