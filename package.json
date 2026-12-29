@@ -17,7 +17,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:migrate:local": "DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp node scripts/migrate.mjs",
     "db:seed": "DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp node scripts/seed-catalogs.mjs",
-    "verify:providers": "cd packages/providers && npx tsx scripts/verify-live.ts"
+    "verify:providers": "cd packages/providers && npx tsx scripts/verify-live.ts",
+    "test:email": "npx tsx scripts/test-email.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
@@ -28,13 +29,15 @@
     "better-auth": "^1.7.32",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "drizzle-orm": "^0.43.0",
+    "drizzle-orm": "^0.45.2",
     "lenis": "^1.3.32",
     "lucide-react": "^1.96.0",
     "next": "16.5.3",
+    "nodemailer": "^11.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-icons": "^5.7.0",
+    "resend": "^6.51.2",
     "shadcn": "^4.24.1",
     "tw-animate-css": "^1.5.0"
   },
@@ -47,6 +50,6 @@
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",
     "typescript": "^5",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   }
 }
