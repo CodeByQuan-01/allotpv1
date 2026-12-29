@@ -4,6 +4,8 @@ import { twoFactor } from "better-auth/plugins/two-factor";
 import { captcha } from "better-auth/plugins/captcha";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db, schema } from "@allotp/db";
+import { sendEmail } from "./email";
+import { passwordResetTemplate, verificationTemplate } from "./email-templates";
 
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
@@ -27,6 +29,9 @@ export const auth = betterAuth({
       "/sign-in/*": { window: 60, max: 10 },
       "/sign-up/*": { window: 60, max: 5 },
       "/request-password-reset": { window: 60, max: 3 },
+      // Explicit (matches Better Auth's built-in default) so SMTP-abuse
+      // protection on this endpoint is self-documenting.
+      "/send-verification-email": { window: 60, max: 3 },
       "/two-factor/*": { window: 60, max: 10 },
     },
   },
@@ -44,29 +49,21 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
-    sendResetPassword: async ({ user, url, token }) => {
-      // Dev: log the reset URL to the server console.
+    sendResetPassword: async ({ user, url }) => {
       // Better Auth builds `<BETTER_AUTH_URL>/reset-password/<token>` — the
       // frontend page /reset-password/[token] expects the token in the URL path.
-      // Wire up Mailpit SMTP (localhost:1025) or a real provider before launch.
-      console.log("\n[Better Auth] Password reset:\n", {
-        to: user.email,
-        token,
-        url,
-      });
+      // Delivery: Resend (prod) / Mailpit SMTP (dev) / console — see lib/email.ts.
+      const t = passwordResetTemplate(url);
+      await sendEmail({ to: user.email, subject: t.subject, html: t.html, text: t.text });
     },
   },
   emailVerification: {
     sendOnSignUp: true,
     expiresIn: 60 * 60 * 1000, // 1 hour
-    sendVerificationEmail: async ({ user, url, token }) => {
-      // Dev: log the verification URL to the server console.
-      // Wire up Mailpit SMTP (localhost:1025) or a real provider before launch.
-      console.log("\n[Better Auth] Email verification:\n", {
-        to: user.email,
-        token,
-        url,
-      });
+    sendVerificationEmail: async ({ user, url }) => {
+      // Delivery: Resend (prod) / Mailpit SMTP (dev) / console — see lib/email.ts.
+      const t = verificationTemplate(url);
+      await sendEmail({ to: user.email, subject: t.subject, html: t.html, text: t.text });
     },
   },
   // Google OAuth — enabled ONLY when both credentials are present, so it turns
