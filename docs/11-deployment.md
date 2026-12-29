@@ -240,3 +240,113 @@ a later step — it doesn't block getting `allotp.codebyquan.me` live and testab
 4. Vercel → Domains → add `allotp.codebyquan.me` → wait for "Valid"
 5. Bachs dashboard → webhook → `https://allotp.codebyquan.me/api/webhooks/bachs` + set `BACHS_SECRET_KEY`/`BACHS_WEBHOOK_SECRET`
 6. Test sign-up → deposit → wallet credit
+
+---
+
+## 9. Catalog curation — real provider service IDs
+
+> **Owner: Quan — required before the first REAL order.**
+> The rows `pnpm db:seed` inserts (`scripts/seed-catalogs.mjs`) are
+> **placeholders that only the local mocks accept**. Real HeroSMS / Tiger SMS /
+> SMSPool / JAP / MoreThanPanel orders need **their** service IDs. Curation is
+> DATA (SQL rows), not migrations — and the seed script must **never** run
+> against a production DB (it would insert placeholder rows).
+
+### 9.1 OTP catalog — `otp_services`
+
+| Column | Meaning |
+|--------|---------|
+| `service_key` | Internal key, unique (e.g. `whatsapp`) — what the API/frontend references |
+| `display_name` | What customers see ("WhatsApp"). **The only label customers ever see** — provider names are never exposed |
+| `country_code` | `234` = Nigeria, `0` = any |
+| `tier` | `standard` \| `premium` (selects the pricing rule) |
+| `herosms_service_id` / `tigersms_service_id` / `smspool_service` | The **exact** service identifier each provider's buy endpoint expects. Leave NULL for a provider that doesn't carry the service — the waterfall skips empty IDs |
+| `upstream_cost_cents` | Integer **USD cents** you pay per number (e.g. `20` = $0.20). Never a float |
+
+### 9.2 SMM catalog — `smm_services`
+
+| Column | Meaning |
+|--------|---------|
+| `category` / `metric` | e.g. `instagram_followers` |
+| `service_name` | Customer-facing name (also the dedupe key in the seed script) |
+| `type` | Keep `"Default"` for v1 |
+| `jap_service_id` / `morethanpanel_service_id` | The panel's integer service ID |
+| `min` / `max` | Orderable quantity range (units) |
+| `refill` / `cancel` | Whether that panel service supports refill/cancel |
+| `rate_micro_usd` | Integer micro-USD **per 1,000 units** (`900000` = $0.90/1k) |
+
+### 9.3 Getting the real IDs
+
+- **SMM panels (JAP / MoreThanPanel)** — standard panel API; list everything with your key:
+  ```bash
+  curl -s -X POST "https://<panel-host>/api/v2" \
+    -d "key=<YOUR_KEY>" --data-urlencode "action=services" \
+    | jq '.[] | {service, rate, min, max, refill, cancel}' | head -60
+  ```
+  Map: `service` → `*_service_id`, `rate` → `rate_micro_usd` (check whether the
+  panel quotes per-1k or per-unit — the schema is **per 1,000 units**),
+  `min`/`max`/`refill`/`cancel` straight across.
+- **OTP providers (HeroSMS / Tiger SMS / SMSPool)** — each dashboard exposes a
+  service/price list; copy the identifier their **buy/order** endpoint expects.
+  The adapters pass `herosms_service_id` / `tigersms_service_id` /
+  `smspool_service` through verbatim, so it must match the provider's docs
+  exactly. Start with the apps you'll actually sell (WhatsApp, Telegram,
+  Google, TikTok, ChatGPT, …) in NG (234) + any (0).
+
+### 9.4 Upsert a curated row (idempotent — safe to re-run)
+
+```sql
+INSERT INTO otp_services
+  (service_key, display_name, country_code, tier,
+   herosms_service_id, tigersms_service_id, smspool_service, upstream_cost_cents)
+VALUES
+  ('whatsapp', 'WhatsApp', 234, 'premium', '<REAL_ID_A>', '<REAL_ID_B>', '<REAL_ID_C>', 30)
+ON CONFLICT (service_key) DO UPDATE SET
+  display_name        = EXCLUDED.display_name,
+  herosms_service_id  = EXCLUDED.herosms_service_id,
+  tigersms_service_id = EXCLUDED.tigersms_service_id,
+  smspool_service     = EXCLUDED.smspool_service,
+  upstream_cost_cents = EXCLUDED.upstream_cost_cents,
+  updated_at          = now();
+```
+
+SMM rows follow the same pattern (dedupe on `service_name` — see
+`scripts/seed-catalogs.mjs` for the exact column list). Run against the prod
+`DATABASE_URL`. A curation UI in Overwatch is a later phase; until then this
+SQL **is** the workflow.
+
+### 9.5 Pricing sanity check before selling
+
+Customer price comes from `pricing_rules` via `resolvePricing()`
+(`packages/db/src/pricing.ts`): landed kobo is computed from
+`upstream_cost_cents` × FX × `(1 + markup_bps/10000)` + `flat_fee_kobo`,
+rounded to `rounding_step_kobo`. The resolver's tests reproduce the docs'
+**$0.20 → ₦900** worked example — after curating costs, re-check that example's
+inputs still produce sane NGN prices (margins must cover Bachs fees + FX
+volatility). Integer math only — no floats anywhere in this chain.
+
+### 9.6 First real order (do this once, small)
+
+1. `pnpm verify:providers` → all green (read-only balance checks).
+2. Fund **one** provider minimally (~$5–10) and flip only that one:
+   `PROVIDER_MODE_<X>=live_test`. The waterfall fails over A→B→C, so one funded
+   provider is enough.
+3. Place the smallest possible order via the API; watch the `orders` +
+   `ledger_entries` rows and the provider's dashboard.
+4. Confirm the customer saw the **anonymized label** and the correct NGN price.
+
+---
+
+## 10. Long-term: the Azure VM (workers need a persistent process)
+
+Vercel is serverless — the background workers (`poll-orders`, `poll-balances`,
+`reconcile-deposits`, `reconcile-smorders`) **cannot run there** (§8). The core
+docs' target is an **Azure VM running the whole stack in Docker, exposed via a
+Cloudflare Tunnel** (no open inbound ports). That's a prep runbook, not today's
+work: **see `docs/12-azure-tunnel-deployment.md`** — including the honest DNS
+constraint for moving `allotp.codebyquan.me` off Vercel.
+
+**Interim option (no DNS changes):** keep the web app on Vercel and run only
+`apps/worker` on any small host (or this Mac) pointed at the same production
+`DATABASE_URL` + provider env. Webhook-driven flows (deposits, OTP delivery)
+work without it; polling is the fallback that needs a home.
