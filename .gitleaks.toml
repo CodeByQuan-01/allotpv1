@@ -1,0 +1,19 @@
+# Gitleaks configuration for AllOTP
+# Extends the default rule set with project-specific allowances.
+# See: https://github.com/gitleaks/gitleaks#configuration
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Project-wide allowlist"
+paths = [
+  '''pnpm-lock\.yaml''',
+  '''package-lock\.json''',
+  '''\.next/''',
+  '''node_modules/''',
+  # Env templates with placeholder values only — never real secrets
+  '''\.env\.example''',
+  '''mocks/''',
+  # Docker mock provider configs use obviously fake credentials
+  '''docker/''',
+]
