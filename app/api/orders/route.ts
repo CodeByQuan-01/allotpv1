@@ -10,6 +10,15 @@ import { getOrCreateWallet } from "@/lib/wallet";
 const CENT_TO_MICRO_USD = 10_000n;
 
 /**
+ * Approximate provider hold window for a pending OTP number (docs/10 §4 asks
+ * the /orders UI for a countdown). Providers differ slightly and none return
+ * an exact expiry at purchase time, so this is a UX estimate anchored at
+ * dispatch — the authoritative terminal transition (expired → auto-refund)
+ * stays provider-driven in the poll-orders worker. Null when not pending.
+ */
+const OTP_ORDER_EXPIRY_MS = 20 * 60 * 1000;
+
+/**
  * GET /api/orders — the user's OTP order history.
  *
  * ANONYMIZATION (docs §1): never returns provider names or upstream/landed
@@ -37,6 +46,7 @@ export async function GET(req: NextRequest) {
       reasonCode: schema.orders.reasonCode,
       otpCode: schema.orders.otpCode,
       phoneNumber: schema.orders.phoneNumber,
+      dispatchedAt: schema.orders.dispatchedAt,
       createdAt: schema.orders.createdAt,
       updatedAt: schema.orders.updatedAt,
     })
@@ -46,16 +56,25 @@ export async function GET(req: NextRequest) {
     .limit(limit);
 
   return NextResponse.json({
-    orders: rows.map((o) => ({
-      id: o.id,
-      status: o.status,
-      chargedKobo: (o.chargedKobo as bigint).toString(),
-      reasonCode: o.reasonCode,
-      otpCode: o.otpCode,
-      phoneNumber: o.phoneNumber,
-      createdAt: o.createdAt.toISOString(),
-      updatedAt: o.updatedAt.toISOString(),
-    })),
+    orders: rows.map((o) => {
+      const pending = o.status === "pending" || o.status === "canceling";
+      const anchor = o.dispatchedAt ?? o.createdAt;
+      return {
+        id: o.id,
+        status: o.status,
+        chargedKobo: (o.chargedKobo as bigint).toString(),
+        reasonCode: o.reasonCode,
+        otpCode: o.otpCode,
+        phoneNumber: o.phoneNumber,
+        // UX countdown estimate for pending orders; null otherwise (see
+        // OTP_ORDER_EXPIRY_MS). Terminal states are provider-driven.
+        expiresAt: pending
+          ? new Date(anchor.getTime() + OTP_ORDER_EXPIRY_MS).toISOString()
+          : null,
+        createdAt: o.createdAt.toISOString(),
+        updatedAt: o.updatedAt.toISOString(),
+      };
+    }),
   });
 }
 
