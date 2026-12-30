@@ -177,8 +177,13 @@ async function handleCollectionSucceeded(
   const gatewayFeeKobo = readGatewayFeeKobo(paymentObject);
 
   await db.transaction(async (tx) => {
-    // Update deposit status
-    await tx
+    // P0-1 (audit): ATOMIC status claim. The UPDATE ... WHERE status <> 'succeeded'
+    // + RETURNING is the race lock — a concurrent duplicate delivery, a retry,
+    // or the paired `checkout.completed` event for the same payment sees zero
+    // claimed rows and MUST NOT credit again. (The created_at out-of-order
+    // check above is a cheap pre-filter, not a guard: it is read-compare-then-
+    // write across separate requests.)
+    const claimed = await tx
       .update(schema.deposits)
       .set({
         status: "succeeded",
@@ -187,7 +192,20 @@ async function handleCollectionSucceeded(
         paymentMethodType: (paymentObject.payment_method_type as string) ?? null,
         updatedAt: new Date(),
       })
-      .where(eq(schema.deposits.id, deposit.id));
+      .where(
+        and(
+          eq(schema.deposits.id, deposit.id),
+          sql`${schema.deposits.status} <> 'succeeded'`,
+        ),
+      )
+      .returning({ id: schema.deposits.id });
+
+    if (claimed.length === 0) {
+      console.log(
+        `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} already succeeded — skipping duplicate credit`,
+      );
+      return;
+    }
 
     // Lock the user's wallet row (SELECT ... FOR UPDATE) so concurrent
     // deposits/webhooks cannot corrupt the balance.
@@ -253,7 +271,8 @@ async function handleCollectionUnderpaid(
   const gatewayFeeKobo = readGatewayFeeKobo(paymentObject);
 
   await db.transaction(async (tx) => {
-    await tx
+    // P0-1 guard: never stomp a credited (succeeded) deposit.
+    const claimed = await tx
       .update(schema.deposits)
       .set({
         status: "underpaid",
@@ -262,7 +281,20 @@ async function handleCollectionUnderpaid(
         paymentMethodType: (paymentObject.payment_method_type as string) ?? null,
         updatedAt: new Date(),
       })
-      .where(eq(schema.deposits.id, deposit.id));
+      .where(
+        and(
+          eq(schema.deposits.id, deposit.id),
+          sql`${schema.deposits.status} <> 'succeeded'`,
+        ),
+      )
+      .returning({ id: schema.deposits.id });
+
+    if (claimed.length === 0) {
+      console.log(
+        `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} already succeeded — ignoring underpaid event`,
+      );
+      return;
+    }
 
     // Note: Underpaid deposits should credit the exact received amount
     // This is a simplified version - you may want to add more logic here
@@ -277,32 +309,50 @@ async function handleCollectionFailed(
   deposit: typeof schema.deposits.$inferSelect,
   eventId: string,
 ): Promise<void> {
-  await db
+  // P0-1 guard: a late/failed retry must never stomp a credited deposit.
+  const claimed = await db
     .update(schema.deposits)
     .set({
       status: "failed",
       bachsEventId: eventId,
       updatedAt: new Date(),
     })
-    .where(eq(schema.deposits.id, deposit.id));
+    .where(
+      and(
+        eq(schema.deposits.id, deposit.id),
+        sql`${schema.deposits.status} <> 'succeeded'`,
+      ),
+    )
+    .returning({ id: schema.deposits.id });
 
-  console.log(`[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} failed`);
+  console.log(
+    `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} failed${claimed.length === 0 ? " (skipped — already succeeded)" : ""}`,
+  );
 }
 
 async function handleCheckoutExpired(
   deposit: typeof schema.deposits.$inferSelect,
   eventId: string,
 ): Promise<void> {
-  await db
+  // P0-1 guard: expiry must never stomp a credited deposit (late payments).
+  const claimed = await db
     .update(schema.deposits)
     .set({
       status: "expired",
       bachsEventId: eventId,
       updatedAt: new Date(),
     })
-    .where(eq(schema.deposits.id, deposit.id));
+    .where(
+      and(
+        eq(schema.deposits.id, deposit.id),
+        sql`${schema.deposits.status} <> 'succeeded'`,
+      ),
+    )
+    .returning({ id: schema.deposits.id });
 
-  console.log(`[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} expired`);
+  console.log(
+    `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} expired${claimed.length === 0 ? " (skipped — already succeeded)" : ""}`,
+  );
 }
 
 async function handleCheckoutCompleted(
@@ -316,7 +366,9 @@ async function handleCheckoutCompleted(
   if (paymentStatus === "succeeded") {
     await handleCollectionSucceeded(deposit, paymentObject, eventId);
   } else {
-    // Checkout completed but payment didn't succeed
+    // Checkout completed but payment didn't succeed.
+    // P0-1 guard: never stomp a credited deposit (a collection.succeeded for
+    // this payment may have landed between our read and this write).
     await db
       .update(schema.deposits)
       .set({
@@ -324,7 +376,12 @@ async function handleCheckoutCompleted(
         bachsEventId: eventId,
         updatedAt: new Date(),
       })
-      .where(eq(schema.deposits.id, deposit.id));
+      .where(
+        and(
+          eq(schema.deposits.id, deposit.id),
+          sql`${schema.deposits.status} <> 'succeeded'`,
+        ),
+      );
   }
 
   console.log(`[Bachs Webhook] Event ${eventId}: Checkout ${deposit.id} completed`);

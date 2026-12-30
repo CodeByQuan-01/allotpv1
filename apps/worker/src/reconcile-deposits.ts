@@ -14,41 +14,34 @@ import { eq, and, lt } from "drizzle-orm";
 export async function reconcileDeposits(): Promise<void> {
   const now = new Date();
 
-  // Find deposits that are pending but past their expiry time
-  const expiredDeposits = await db
-    .select()
-    .from(schema.deposits)
+  // P1-6 (audit): ONE batched, guarded UPDATE — no SELECT-then-write race.
+  // The `status = 'pending'` predicate IS the race lock: a deposit that left
+  // pending between scheduling and this write (e.g. a late
+  // `collection.succeeded` webhook that credited the wallet) is never stomped
+  // to 'expired'. RETURNING tells us exactly what we expired.
+  const expired = await db
+    .update(schema.deposits)
+    .set({ status: "expired", updatedAt: now })
     .where(
       and(
         eq(schema.deposits.status, "pending"),
         lt(schema.deposits.expiresAt, now),
       ),
-    );
+    )
+    .returning({ id: schema.deposits.id });
 
-  if (expiredDeposits.length === 0) {
+  if (expired.length === 0) {
     console.log("[Reconcile Deposits] No expired deposits found");
     return;
   }
 
-  console.log(`[Reconcile Deposits] Found ${expiredDeposits.length} expired deposits`);
-
-  for (const deposit of expiredDeposits) {
-    try {
-      // TODO: Optionally query Bachs API for final status
-      // For now, just mark as expired
-      await db
-        .update(schema.deposits)
-        .set({
-          status: "expired",
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.deposits.id, deposit.id));
-
-      console.log(`[Reconcile Deposits] Marked deposit ${deposit.id} as expired`);
-    } catch (error) {
-      console.error(`[Reconcile Deposits] Error processing deposit ${deposit.id}:`, error);
-    }
-  }
+  console.log(
+    `[Reconcile Deposits] Marked ${expired.length} deposit(s) expired: ${expired
+      .map((d) => d.id)
+      .join(", ")}`,
+  );
+  // TODO (Phase 7): query Bachs API for final status of expired deposits
+  // (missed-webhook recovery).
 }
 
 /**
@@ -58,11 +51,19 @@ export async function reconcileDeposits(): Promise<void> {
 export function startReconcileDepositsWorker(): void {
   console.log("[Reconcile Deposits] Worker started (every 5 minutes)");
 
-  // Run immediately on start, then every 5 minutes
+  // P1-4 pattern: in-flight guard — a slow run (e.g. DB contention) skips the
+  // next tick instead of stacking overlapping reconciliations.
+  let inFlight = false;
   const run = () => {
-    reconcileDeposits().catch((error) => {
-      console.error("[Reconcile Deposits] Run error:", error);
-    });
+    if (inFlight) return;
+    inFlight = true;
+    reconcileDeposits()
+      .catch((error) => {
+        console.error("[Reconcile Deposits] Run error:", error);
+      })
+      .finally(() => {
+        inFlight = false;
+      });
   };
   run();
   setInterval(run, 5 * 60 * 1000);
