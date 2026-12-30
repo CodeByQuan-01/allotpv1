@@ -2,10 +2,38 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "../schema";
 
-export const pool = new Pool({
-  connectionString:
-    process.env.DATABASE_URL ?? "postgres://allotp:allotp@localhost:5433/allotp",
-});
+/**
+ * SAFETY: these tests TRUNCATE tables. They must NEVER run against the shared
+ * dev database (`allotp` on :5433 — it holds the owner's account) or any
+ * database not explicitly named for testing. Default + enforced target:
+ * `allotp_test` (create once with: createdb / psql, then apply migrations via
+ * `DATABASE_URL=postgres://allotp:allotp@localhost:5433/allotp_test node scripts/migrate.mjs`).
+ */
+const DEFAULT_TEST_DATABASE_URL =
+  "postgres://allotp:allotp@localhost:5433/allotp_test";
+
+function assertTestDatabase(connectionString: string): void {
+  // Reject the shared dev DB and anything that is not clearly a test database.
+  const db = connectionString.split("/").pop() ?? "";
+  if (db === "allotp" || db === "postgres" || db === "template1") {
+    throw new Error(
+      `Refusing to run destructive tests against database "${db}". ` +
+        `Use a dedicated test database (default: allotp_test) via DATABASE_URL.`,
+    );
+  }
+  if (!/test/i.test(db)) {
+    throw new Error(
+      `Database "${db}" does not look like a test database (name must contain "test"). ` +
+        `Set DATABASE_URL to your test database, e.g. ${DEFAULT_TEST_DATABASE_URL}.`,
+    );
+  }
+}
+
+const connectionString =
+  process.env.DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
+assertTestDatabase(connectionString);
+
+export const pool = new Pool({ connectionString });
 
 export const db = drizzle(pool, { schema });
 

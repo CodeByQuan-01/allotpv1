@@ -30,10 +30,22 @@ import {
  * failover_audit_events writes.
  */
 
-const pool = new Pool({
-  connectionString:
-    process.env.DATABASE_URL ?? "postgres://allotp:allotp@localhost:5433/allotp",
-});
+/**
+ * SAFETY: clearTables() DELETEs provider_balances / provider_circuits /
+ * failover_audit_events. Never run against the shared dev database (`allotp`)
+ * — default + enforced target is the dedicated test database `allotp_test`.
+ */
+const TEST_DATABASE_URL = "postgres://allotp:allotp@localhost:5433/allotp_test";
+const waterfallDatabaseUrl = process.env.DATABASE_URL ?? TEST_DATABASE_URL;
+const waterfallDbName = waterfallDatabaseUrl.split("/").pop() ?? "";
+if (!/test/i.test(waterfallDbName)) {
+  throw new Error(
+    `Refusing to run waterfall tests against database "${waterfallDbName}" ` +
+      `(it DELETEs provider operational tables). Use a test database, e.g. ${TEST_DATABASE_URL}.`,
+  );
+}
+
+const pool = new Pool({ connectionString: waterfallDatabaseUrl });
 
 /** A fake provider whose buyNumber behavior is scripted per test. */
 function fakeProvider(

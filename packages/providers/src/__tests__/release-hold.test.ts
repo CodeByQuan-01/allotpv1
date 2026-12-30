@@ -10,10 +10,22 @@ import { releaseHold } from "../otp/dispatch";
  * — every refund/release path crashed and holds leaked forever (live-verified:
  * a failed dispatch stranded 90,000 kobo in `held`).
  *
- * Runs against the shared dev DB with unique fixture rows; self-cleaning.
+ * Runs against a DEDICATED TEST DB with unique fixture rows; self-cleaning.
  * Skipped when DATABASE_URL is unset.
  */
 const DATABASE_URL = process.env.DATABASE_URL;
+
+// SAFETY: fixtures must never land in the shared dev database (`allotp`).
+if (DATABASE_URL) {
+  const dbName = DATABASE_URL.split("/").pop() ?? "";
+  if (!/test/i.test(dbName)) {
+    throw new Error(
+      `Refusing to run release-hold tests against database "${dbName}". ` +
+        `Point DATABASE_URL at a test database (name must contain "test"), ` +
+        `e.g. postgres://allotp:allotp@localhost:5433/allotp_test.`,
+    );
+  }
+}
 
 describe.skipIf(!DATABASE_URL)("releaseHold (H-1 regression, real PG)", () => {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;

@@ -7,7 +7,8 @@ import { resolvePricing, getEffectiveFx } from "../pricing";
  *
  * Self-contained: seeds its own fx_rates + pricing_rules so it does not depend
  * on migration state or on other test files (the ledger tests TRUNCATE
- * pricing_rules). Runs against the dev DB.
+ * pricing_rules). Runs against the dedicated test DB (vitest env pins
+ * DATABASE_URL to allotp_test — never the shared dev DB).
  */
 beforeAll(async () => {
   // Known FX: ₦1,400/$ base + 12% spread → ₦1,568/$ effective.
