@@ -9,7 +9,7 @@ FROM node:22-alpine AS deps
 RUN corepack enable
 WORKDIR /app
 # Workspace manifests first (layer-cached; lockfile-verified install)
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/db/package.json ./packages/db/
 COPY packages/providers/package.json ./packages/providers/
 COPY apps/worker/package.json ./apps/worker/
@@ -20,6 +20,10 @@ FROM node:22-alpine AS build
 RUN corepack enable
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
+# pnpm keeps workspace deps in per-package node_modules (strict symlinks)
+COPY --from=deps /app/packages/db/node_modules ./packages/db/node_modules
+COPY --from=deps /app/packages/providers/node_modules ./packages/providers/node_modules
+COPY --from=deps /app/apps/worker/node_modules ./apps/worker/node_modules
 COPY . .
 # Build-time placeholders for module-evaluated secrets. The REAL values are
 # injected at runtime (docker run -e / Dokploy env) and override these.
