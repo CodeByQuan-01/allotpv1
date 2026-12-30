@@ -8,7 +8,7 @@
 * **Secrets:** **Doppler** (Team Student Plan) synced to Codespaces, GitHub Actions, and Azure. Never commit `.env` files.  
 * **Passwords / Credentials:** **1Password** (2-yr Student).  
 * **SSH:** **Termius** (Pro Student).  
-* **Backups (No Microsoft 365):** Nightly `pg_dump` compressed and encrypted with **GPG** (locked in; do not use `age`), uploaded off-machine to **Cloudflare R2** (locked in: 10 GB-month free, 1M Class A, 10M Class B, \$0 egress so monthly restore drills cost \$0; paid Standard overage moves to \$0.0185/GB-month on Jan 1, 2027\) via `rclone`. Never rely solely on local VM disk.  
+* **Backups (No Microsoft 365):** Nightly `pg_dump` compressed and encrypted with **GPG** (locked in; do not use `age`), uploaded off-machine to **Cloudflare R2** (locked in: 10 GB-month free, 1M Class A, 10M Class B, \$0 egress so monthly restore drills cost \$0; paid Standard overage moves to \$0.0185/GB-month on Jan 1, 2027\) via `scripts/backup-db.sh` (awscli v2 S3 API preferred, `rclone` fallback; restore via `scripts/restore-db.sh` — docs/12 §5c). Never rely solely on local VM disk.  
 * **Error & Cron Monitoring:** **Sentry Education Plan** (50K errors, 100K transactions, 1 GB attachments, 500 replays, 1 cron monitor on `reconcile-otp`). Scrub PII, API keys, webhook secrets, OTP codes, and phone numbers in `beforeSend`. At staging/launch, pair with **Honeybadger** (1 yr Student) for `/api/health` uptime \+ extra worker cron checks.  
 * **Alerts:** Two-tier Notifier interface dispatching to **WhatsApp Cloud API** (free test number in dev) \+ **Telegram Bot** (guaranteed free backup \+ Daily 8:00 AM WAT digest):  
   * `WARNING`: Provider runway `< 5 days` (repeats every 12h, Redis-deduped).  

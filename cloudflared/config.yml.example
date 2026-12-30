@@ -1,0 +1,69 @@
+# =============================================================================
+# AllOTP — Cloudflare Named Tunnel config TEMPLATE (production)
+# =============================================================================
+# Locked decision (docs/03-infrastructure.md §Ingress): Cloudflare Named Tunnel
+#   allotp.codebyquan.me  →  http://web:3000   (zero open inbound ports)
+#
+# Setup (full runbook: scripts/cloudflare-setup.md):
+#   1. cloudflared tunnel login                     # browser auth, writes cert.pem
+#   2. cloudflared tunnel create allotp             # prints/writes the tunnel UUID
+#                                                   # + ~/.cloudflared/<UUID>.json
+#   3. Copy this file, fill in the two placeholders below, and place it where
+#      cloudflared will read it:
+#        - Docker (recommended on the VPS):  ./cloudflared/config.yml
+#          (mounted read-only at /etc/cloudflared/config.yml — see the
+#           cloudflared service snippet in docs/12 §5c)
+#        - Bare VM / systemd:                ~/.cloudflared/config.yml
+#          (and change credentials-file to ~/.cloudflared/<TUNNEL_UUID>.json)
+#   4. cloudflared tunnel route dns allotp allotp.codebyquan.me
+#      # requires the codebyquan.me zone to be on Cloudflare DNS (docs/12 §3).
+#      # Creates a PROXIED (orange-cloud) CNAME → <UUID>.cfargotunnel.com, which
+#      # is what makes cf-ipcountry reach proxy.ts (IR/KP/MM geo-block) + WAF.
+#   5. cloudflared tunnel run allotp                # test, then install as a
+#                                                   # service / compose container
+#
+# Do NOT commit the filled-in config or the <UUID>.json credentials file —
+# both are machine secrets. Only this .example template belongs in git.
+# =============================================================================
+
+# UUID printed by `cloudflared tunnel create allotp`
+# (also: `cloudflared tunnel list`).
+tunnel: TUNNEL_UUID_PLACEHOLDER
+
+# Path to the credentials JSON created by `tunnel create`.
+#   Docker container:  /etc/cloudflared/creds/<TUNNEL_UUID>.json
+#     (host ~/.cloudflared mounted at /etc/cloudflared/creds — see docs/12 §5c)
+#   Bare VM/systemd:   ~/.cloudflared/<TUNNEL_UUID>.json
+credentials-file: /etc/cloudflared/creds/TUNNEL_UUID_PLACEHOLDER.json
+
+# --- Connection to the Cloudflare edge ---------------------------------------
+# auto = prefer QUIC (UDP/443); fall back to HTTP/2 (TCP/443) when UDP is
+# blocked by the VPS network. Keep `auto` unless you have a reason not to.
+protocol: auto
+# Let the OS pick IPv4/IPv6 for the edge connection (dual-stack VPS friendly).
+edge-ip-version: auto
+# Image is version-pinned in the compose snippet; never self-update in place.
+noAutoupdate: true
+# Number of retry attempts before cloudflared gives up on a failed connection.
+retries: 3
+# Seconds to keep serving in-flight requests during a graceful shutdown.
+grace-period: 30s
+
+# --- Origin keep-alive (cloudflared → http://web:3000) ------------------------
+# Applied to every ingress rule below. The defaults (100 conns / 1m30s idle)
+# are fine; trimmed here because `web` is a single small Next.js container.
+originRequest:
+  keepAliveConnections: 20
+  keepAliveTimeout: 90s
+
+# --- Routing ------------------------------------------------------------------
+# `web` is the compose service name — this resolves only when cloudflared runs
+# in the same Docker network as the web container (the §5c compose snippet
+# guarantees that). On a bare VM pointing at localhost, use http://localhost:3000.
+ingress:
+  - hostname: allotp.codebyquan.me
+    service: http://web:3000
+
+  # REQUIRED catch-all: any request that matches no hostname above gets a 404
+  # from the Cloudflare edge instead of reaching an origin. Never remove it.
+  - service: http_status:404

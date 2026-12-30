@@ -48,5 +48,9 @@ package-lock.json
 # worker esbuild output
 apps/worker/dist
 
+# local DB backup artifacts (scripts/backup-db.sh --local-only; GPG-encrypted,
+# but still never commit dumps)
+/backups/
+
 # Track the placeholders-only template (real .env* stay ignored)
 !.env.example

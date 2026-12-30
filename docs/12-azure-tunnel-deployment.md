@@ -224,8 +224,109 @@ Only after Option A proves stable, and only with the DNS decision (§3) made.
   works, + free WAF/DDoS), or add a MaxMind geo module later. Decide at launch.
 - **Dokploy's own dashboard** should be firewalled to your IP (or VPN) — it
   controls every deployment.
-- **Backups**: enable Dokploy's Postgres backup template OR the §6 cron — don't
+- **Backups**: enable Dokploy's Postgres backup template OR the §5c/§6 cron — don't
   skip; the ledger is the business.
+
+---
+
+## 5c. Cloudflare layer — Named Tunnel + orange-cloud + R2 backups *(repo-side prep DONE; account steps pending)*
+
+> **Status: artifacts committed — no app changes needed, flip them on.**
+> `cloudflared/config.yml.example` (tunnel template), `scripts/cloudflare-setup.md`
+> (account + tunnel runbook), `scripts/backup-db.sh` / `scripts/restore-db.sh`
+> (R2 backup/restore), backup env placeholders in `.env.example`. The pending
+> part is account-side only: Cloudflare login, tunnel create, the §3 DNS-zone
+> decision, R2 bucket + API token, GPG keygen (checklist in
+> `scripts/cloudflare-setup.md` §1).
+
+### cloudflared as a compose service (Named Tunnel — the docs/03-locked ingress)
+
+`allotp.codebyquan.me → http://web:3000` through a Named Tunnel: zero open
+inbound ports, TLS at the edge. Add this service to the prod compose stack
+(kept out of `docker-compose.prod.yml` until the tunnel UUID exists):
+
+```yaml
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2   # pin the version; no self-update
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --config /etc/cloudflared/config.yml
+    volumes:
+      # filled-in copy of cloudflared/config.yml.example (UUID + creds path)
+      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      # ~/.cloudflared holds cert.pem (tunnel login) + <UUID>.json (tunnel create)
+      - ${CLOUDFLARED_DIR:-$HOME/.cloudflared}:/etc/cloudflared/creds:ro
+    depends_on:
+      - web        # same compose network → http://web:3000 resolves by service name
+```
+
+- With the tunnel in front, `web` needs **no host port mapping** — the
+  `3000:3000` line in `docker-compose.prod.yml` can be dropped later (it only
+  exists for the §5b Traefik path, which is the alternative ingress, not both).
+- One-off test without compose: `cloudflared tunnel --config cloudflared/config.yml run allotp`.
+- Full setup commands (`tunnel login` → `create` → `route dns` → run, plus the
+  systemd variant and troubleshooting): `scripts/cloudflare-setup.md`.
+
+### Orange-cloud = the geo-block + WAF switch
+
+`cloudflared tunnel route dns` creates the CNAME **proxied (orange-cloud) by
+default** — that is what makes Cloudflare attach `cf-ipcountry` to every
+request, which `proxy.ts` already reads for the IR/KP/MM block. This resolves
+the §5b "geo-block goes quiet" caveat with zero code: no MaxMind module needed.
+While in the zone:
+
+- **SSL/TLS mode**: tunnel traffic terminates at the edge and rides the tunnel
+  to the origin, so `Full` is sufficient; enable **Always Use HTTPS**.
+- **WAF**: turn on the free managed ruleset; optionally a rule challenging
+  non-browser traffic on `/api/*`. L3/L4 DDoS protection is automatic.
+- **Verify the block**: dev reads the header directly —
+  `curl -sH 'cf-ipcountry: IR' http://localhost:3000/` hits the 403 path;
+  through the real tunnel Cloudflare sets it per request.
+
+### Nightly R2 backups + restore drill (locked: GPG, not age)
+
+Pipeline (docs/03 §Backups): `pg_dump -Fc` → gzip → **GPG encrypt** →
+Cloudflare **R2** (S3-compatible), 14-day retention, awscli v2 preferred /
+rclone fallback. Scripts: `scripts/backup-db.sh` + `scripts/restore-db.sh`
+(env surface documented in both headers + `.env.example`).
+
+1. R2: bucket `allotp-backups` + API token (Object Read & Write, scoped to
+   that bucket) — `scripts/cloudflare-setup.md` §1 step 3.
+2. GPG: one key source only — `BACKUP_GPG_RECIPIENT` (public key; private key
+   stays off the VPS) or `BACKUP_GPG_PASSPHRASE_FILE` (symmetric, chmod 600).
+   Keygen: `scripts/cloudflare-setup.md` §1 step 4.
+3. VPS deps: `sudo apt-get install -y postgresql-client gnupg` + awscli v2
+   (or rclone) — snippet at the top of `scripts/backup-db.sh`.
+4. Env + cron (env file is root-owned 600; cron PATH is minimal):
+   ```
+   sudo install -m 600 /dev/null /etc/allotp/backup.env   # R2_* + BACKUP_GPG_*
+   # crontab -e:
+   15 3 * * * PATH=/usr/local/bin:/usr/bin:/bin; set -a; . /etc/allotp/backup.env; set +a; \
+     /opt/allotp/scripts/backup-db.sh >> /var/log/allotp-backup.log 2>&1
+   ```
+5. **Restore drill — do it once before trusting any backup, then periodically
+   (R2 egress is $0, so it costs nothing):**
+   ```bash
+   # on the VPS, against a SCRATCH db — --clean --if-exists DROPS matching objects:
+   createdb allotp_restore_drill
+   TARGET_DATABASE_URL="postgres://...@localhost:5432/allotp_restore_drill" \
+     scripts/restore-db.sh --dry-run        # prints the plan, changes nothing
+   TARGET_DATABASE_URL="postgres://...@localhost:5432/allotp_restore_drill" \
+     scripts/restore-db.sh --yes            # or CONFIRM_RESTORE=1
+   psql "$TARGET_DATABASE_URL" -c '\dt'     # sanity-check tables/row counts
+   dropdb allotp_restore_drill
+   ```
+
+### Dev quick tunnel (ephemeral, zero DNS work)
+
+```bash
+~/.local/bin/cloudflared tunnel --url http://localhost:3000
+```
+
+Prints a random `https://<random>.trycloudflare.com` URL — register it in the
+**Bachs dashboard** as the webhook URL (and use it for `BETTER_AUTH_URL` /
+Turnstile testing) while the §3 DNS decision is pending. It dies with the
+process and the URL changes on every restart — §3 Option B territory: demos
+and webhook testing only, never production.
 
 ---
 
@@ -248,6 +349,8 @@ Only after Option A proves stable, and only with the DNS decision (§3) made.
 - [x] Workers implemented (`apps/worker`) — they just need a host
 - [x] Doppler chosen as secrets manager (CLI + syncs not yet wired — see §4.2)
 - [ ] Production `Dockerfile` + `docker-compose.worker.yml` / `docker-compose.prod.yml`
+- [x] Cloudflare layer artifacts — tunnel config template, `scripts/cloudflare-setup.md`,
+      `scripts/backup-db.sh` / `scripts/restore-db.sh` (§5c); account/DNS/R2/GPG steps pending
 - [ ] Azure VM provisioned (suspended)
 - [ ] Doppler project created + secrets loaded (needs your account)
 - [ ] Production DB (Neon/Vercel Postgres now; VM Postgres later)
