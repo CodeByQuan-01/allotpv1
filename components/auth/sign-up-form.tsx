@@ -25,6 +25,12 @@ type SignUpFormProps = {
   googleCallbackURL?: string;
   /** Optional error forwarded from server page searchParams on OAuth redirect. */
   initialError?: string | null;
+  /**
+   * Whether Google OAuth is configured server-side (both GOOGLE_CLIENT_ID and
+   * GOOGLE_CLIENT_SECRET set — mirrors lib/auth.ts). The button is hidden when
+   * false so we never offer a sign-up option the backend will reject.
+   */
+  googleEnabled?: boolean;
 };
 
 type FieldErrors = {
@@ -222,6 +228,7 @@ export function SignUpForm({
   siteKey,
   googleCallbackURL = "/dashboard",
   initialError = null,
+  googleEnabled = false,
 }: SignUpFormProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -608,30 +615,34 @@ export function SignUpForm({
 
   return (
     <div className="space-y-5">
-      <Button
-        type="button"
-        variant="outline"
-        onClick={handleGoogleSignUp}
-        disabled={isBusy}
-        className="h-10 w-full gap-2.5 rounded-lg border-slate-200 bg-white font-medium text-[#0F172A] shadow-none hover:bg-slate-50 disabled:opacity-60"
-      >
-        {pending === "google" ? (
-          <CircleNotch size={16} className="animate-spin text-slate-500" />
-        ) : (
-          <GoogleIcon />
-        )}
-        {pending === "google"
-          ? "Redirecting to Google…"
-          : "Continue with Google"}
-      </Button>
+      {googleEnabled && (
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleGoogleSignUp}
+            disabled={isBusy}
+            className="h-10 w-full gap-2.5 rounded-lg border-slate-200 bg-white font-medium text-[#0F172A] shadow-none hover:bg-slate-50 disabled:opacity-60"
+          >
+            {pending === "google" ? (
+              <CircleNotch size={16} className="animate-spin text-slate-500" />
+            ) : (
+              <GoogleIcon />
+            )}
+            {pending === "google"
+              ? "Redirecting to Google…"
+              : "Continue with Google"}
+          </Button>
 
-      <div className="relative flex items-center">
-        <div className="w-full border-t border-slate-200" />
-        <span className="shrink-0 bg-white px-3 text-xs text-slate-400">
-          or sign up with email
-        </span>
-        <div className="w-full border-t border-slate-200" />
-      </div>
+          <div className="relative flex items-center">
+            <div className="w-full border-t border-slate-200" />
+            <span className="shrink-0 bg-white px-3 text-xs text-slate-400">
+              or sign up with email
+            </span>
+            <div className="w-full border-t border-slate-200" />
+          </div>
+        </>
+      )}
 
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <div className="space-y-1.5">

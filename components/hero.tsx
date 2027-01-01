@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Phone, Check, ShieldCheck } from "@phosphor-icons/react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -16,7 +15,7 @@ export function Hero() {
         </div>
 
         <p className="text-sm font-medium mb-4 tracking-wide" style={{ color: "#3B82F6" }}>
-          SMS OTP • Email OTP • Rent Numbers • Email
+          SMS verification • Social media growth • Prepaid wallet
         </p>
 
         <h1 className="text-4xl md:text-6xl font-bold tracking-tight text-foreground mb-6">

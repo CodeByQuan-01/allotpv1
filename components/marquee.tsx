@@ -1,28 +1,25 @@
 "use client";
 
 import { Manrope } from "next/font/google";
-import { Mail, Zap } from "lucide-react";
-import { FaFacebook, FaInstagram, FaWhatsapp } from "react-icons/fa6";
+import { Zap } from "lucide-react";
+import {
+  FaInstagram,
+  FaTelegram,
+  FaTiktok,
+  FaWhatsapp,
+} from "react-icons/fa6";
 
 const manrope = Manrope({ subsets: ["latin"] });
 
 const iconSize = "size-9 shrink-0"; // 36px
 
-// Inline so it matches the design: newer lucide CreditCard icons add a chip line
-const Card = (
-  <svg viewBox="0 0 24 24" className={iconSize} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="5" width="20" height="14" rx="2" />
-    <path d="M2 10h20" />
-  </svg>
-);
-
+// Only platforms/services AllOTP actually sells today (OTP: WhatsApp,
+// Telegram · SMM: Instagram, TikTok) plus a real differentiator.
 const items = [
-  // Icon colour is off-screen in the screenshot: Facebook blue is assumed
-  { label: "Facebook", icon: <FaFacebook className={`${iconSize} text-[#1877F2]`} /> },
-  { label: "Email OTP", icon: <Mail className={iconSize} /> },
   { label: "WhatsApp", icon: <FaWhatsapp className={`${iconSize} text-[#25D366]`} /> },
+  { label: "Telegram", icon: <FaTelegram className={`${iconSize} text-[#26A5E4]`} /> },
   { label: "Instagram", icon: <FaInstagram className={iconSize} style={{ fill: "url(#ig-gradient)" }} /> },
-  // TODO: this label is cut off in the screenshot, replace with the real one
+  { label: "TikTok", icon: <FaTiktok className={`${iconSize} text-[#0F172A]`} /> },
   { label: "Instant Delivery", icon: <Zap className={iconSize} /> },
 ];
 

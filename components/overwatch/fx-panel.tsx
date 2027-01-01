@@ -10,6 +10,8 @@ import { StatusBadge } from "@/components/overwatch/status-badge";
 import {
   getFx,
   patchFx,
+  getPricing,
+  patchPricing,
   isOverwatchAuthError,
   formatKobo,
   formatMicroNgn,
@@ -19,6 +21,8 @@ import {
   formatTimestamp,
   formatCount,
   type FxData,
+  type PricingRule,
+  type PricingPatchBody,
 } from "@/lib/overwatch-client";
 
 const fieldClass =
@@ -46,7 +50,8 @@ function validateRate(value: string, label: string): { micro: string } | { error
 
 /**
  * FX & Repricing: live rate readout, PATCH edit form (spread / base / manual
- * override), retail preview calculator, and read-only pricing tiers.
+ * override), retail preview calculator, and editable pricing tiers
+ * (PricingTiersPanel loads /api/overwatch/pricing independently).
  */
 export function FxPanel() {
   const [data, setData] = useState<FxData | null>(null);
@@ -98,6 +103,8 @@ export function FxPanel() {
   }, []);
 
   useEffect(() => {
+    // Mount-time fetch; setState happens after await, never synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load(false);
   }, [load]);
 
@@ -185,7 +192,7 @@ export function FxPanel() {
 
   if (!data) return null;
 
-  const { fx, pricingTiers, previewCalculator } = data;
+  const { fx, previewCalculator } = data;
   const effective = formatMicroNgn(fx.effectiveFxMicroNgN);
 
   return (
@@ -394,65 +401,8 @@ export function FxPanel() {
         </div>
       </Panel>
 
-      {/* (d) Pricing tiers (read-only) */}
-      <Panel>
-        <PanelHeader
-          title="Pricing tiers"
-          action={
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-              Tier editing API not exposed yet
-            </span>
-          }
-        />
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 text-left text-[11px] text-slate-400">
-                <th scope="col" className="px-3 py-2 font-medium">Category</th>
-                <th scope="col" className="px-3 py-2 font-medium">Tier</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Flat fee</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Markup</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Rounding step</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Fixed override</th>
-                <th scope="col" className="px-3 py-2 font-medium">Active</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {pricingTiers.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
-                    No pricing tiers configured.
-                  </td>
-                </tr>
-              ) : (
-                pricingTiers.map((tier) => (
-                  <tr key={tier.id} className="hover:bg-slate-900/60">
-                    <td className="px-3 py-2 font-mono text-slate-300">{tier.category}</td>
-                    <td className="px-3 py-2 text-slate-300">{tier.tier}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-200">
-                      {formatKobo(tier.flatFeeKobo)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-200">
-                      {(tier.markupBps / 100).toFixed(2)}%
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-400">
-                      {formatKobo(tier.roundingStepKobo)}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-400">
-                      {tier.fixedOverrideKobo === null
-                        ? "—"
-                        : formatKobo(tier.fixedOverrideKobo)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge status={tier.isActive ? "ok" : "neutral"} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+      {/* (d) Pricing tiers (editable) */}
+      <PricingTiersPanel />
 
       {error ? (
         <p className="text-xs text-red-400" role="alert">
@@ -460,5 +410,446 @@ export function FxPanel() {
         </p>
       ) : null}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pricing tiers (editable) — loads /api/overwatch/pricing independently.
+// Identity fields (category / tier / serviceKey / countryCode) are read-only;
+// PATCH only sends the fields that changed for the row's id.
+// ---------------------------------------------------------------------------
+
+/** Non-negative integer string (kobo amounts, bigint mode). */
+const PRICING_NON_NEG_INT = /^(0|[1-9][0-9]*)$/;
+/** Positive integer string (rounding step must divide — ≥ 1). */
+const PRICING_POS_INT = /^[1-9][0-9]*$/;
+
+interface PricingRowDraft {
+  flatFeeKobo: string;
+  markupBps: string;
+  roundingStepKobo: string;
+  /** "" = no override (PATCH sends null). */
+  fixedOverrideKobo: string;
+  isActive: boolean;
+}
+
+type PricingRowErrors = Partial<Record<keyof PricingRowDraft, string>>;
+
+function draftFromRule(rule: PricingRule): PricingRowDraft {
+  return {
+    flatFeeKobo: rule.flatFeeKobo,
+    markupBps: String(rule.markupBps),
+    roundingStepKobo: rule.roundingStepKobo,
+    fixedOverrideKobo: rule.fixedOverrideKobo ?? "",
+    isActive: rule.isActive,
+  };
+}
+
+/** Human-readable identity for live-region announcements. */
+function ruleLabel(rule: PricingRule): string {
+  const scope =
+    rule.serviceKey ??
+    (rule.countryCode !== null ? `cc ${rule.countryCode}` : "all services");
+  return `${rule.category} / ${rule.tier} (${scope})`;
+}
+
+/** Client validation mirroring the PATCH route's rules. */
+function validatePricingRow(draft: PricingRowDraft): PricingRowErrors {
+  const errors: PricingRowErrors = {};
+  if (!PRICING_NON_NEG_INT.test(draft.flatFeeKobo.trim())) {
+    errors.flatFeeKobo = "Non-negative whole kobo amount";
+  }
+  const markup = draft.markupBps.trim();
+  if (!/^\d+$/.test(markup)) {
+    errors.markupBps = "Whole number, 0–10000 bps";
+  } else {
+    const n = Number.parseInt(markup, 10);
+    if (n < 0 || n > 10000) errors.markupBps = "Whole number, 0–10000 bps";
+  }
+  if (!PRICING_POS_INT.test(draft.roundingStepKobo.trim())) {
+    errors.roundingStepKobo = "Positive whole kobo amount";
+  }
+  const override = draft.fixedOverrideKobo.trim();
+  if (override !== "" && !PRICING_NON_NEG_INT.test(override)) {
+    errors.fixedOverrideKobo = "Non-negative whole kobo, or empty for none";
+  }
+  return errors;
+}
+
+/** Build the PATCH body from the draft→saved diff; null when nothing changed. */
+function buildPricingPatch(
+  rule: PricingRule,
+  draft: PricingRowDraft,
+): PricingPatchBody | null {
+  const body: PricingPatchBody = { id: rule.id };
+  let changed = false;
+  const fee = draft.flatFeeKobo.trim();
+  if (fee !== rule.flatFeeKobo) {
+    body.flatFeeKobo = fee;
+    changed = true;
+  }
+  const markup = draft.markupBps.trim();
+  if (markup !== String(rule.markupBps)) {
+    body.markupBps = Number.parseInt(markup, 10);
+    changed = true;
+  }
+  const step = draft.roundingStepKobo.trim();
+  if (step !== rule.roundingStepKobo) {
+    body.roundingStepKobo = step;
+    changed = true;
+  }
+  const override = draft.fixedOverrideKobo.trim();
+  if (override !== (rule.fixedOverrideKobo ?? "")) {
+    body.fixedOverrideKobo = override === "" ? null : override;
+    changed = true;
+  }
+  if (draft.isActive !== rule.isActive) {
+    body.isActive = draft.isActive;
+    changed = true;
+  }
+  return changed ? body : null;
+}
+
+/** BigInt-safe "250" bps → "2.50%" (display only; never float math). */
+function bpsToPct(bps: string): string {
+  if (!/^\d+$/.test(bps)) return "—";
+  try {
+    const b = BigInt(bps);
+    const whole = (b / 100n).toString();
+    const frac = (b % 100n).toString().padStart(2, "0");
+    return `${whole}.${frac}%`;
+  } catch {
+    return "—";
+  }
+}
+
+/** One numeric cell: label (sr-only, table header labels the column), hint or
+ * error line wired via aria-describedby. */
+function PricingField({
+  id,
+  label,
+  value,
+  hint,
+  error,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  hint: string;
+  error?: string;
+  onChange: (value: string) => void;
+}) {
+  const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
+  return (
+    <div className="space-y-0.5">
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={!!error}
+        aria-describedby={error ? errorId : hintId}
+        className={cn(fieldClass, "w-32 text-right font-mono tabular-nums")}
+      />
+      {error ? (
+        <p id={errorId} className="text-[10px] leading-tight text-red-400">
+          {error}
+        </p>
+      ) : (
+        <p id={hintId} className="text-[10px] leading-tight text-slate-500">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PricingTiersPanel() {
+  const [rules, setRules] = useState<PricingRule[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [authExpired, setAuthExpired] = useState(false);
+  const inFlight = useRef(false);
+
+  const [drafts, setDrafts] = useState<Record<string, PricingRowDraft>>({});
+  const [rowErrors, setRowErrors] = useState<Record<string, PricingRowErrors>>({});
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
+  const [announce, setAnnounce] = useState("");
+
+  const load = useCallback(async (manual: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (manual) setRefreshing(true);
+    try {
+      const pricing = await getPricing();
+      setRules(pricing.rules);
+      setDrafts(
+        Object.fromEntries(pricing.rules.map((r) => [r.id, draftFromRule(r)])),
+      );
+      setRowErrors({});
+      setError(null);
+      setAuthExpired(false);
+    } catch (e) {
+      if (isOverwatchAuthError(e)) setAuthExpired(true);
+      setError(e instanceof Error ? e.message : "Failed to load pricing rules");
+    } finally {
+      inFlight.current = false;
+      setRefreshing(false);
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Mount-time fetch; setState happens after await, never synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load(false);
+  }, [load]);
+
+  function updateDraft(rule: PricingRule, patch: Partial<PricingRowDraft>) {
+    const current = drafts[rule.id] ?? draftFromRule(rule);
+    const next = { ...current, ...patch };
+    setDrafts((prev) => ({ ...prev, [rule.id]: next }));
+    // Live-revalidate a row only once it already shows errors.
+    setRowErrors((prev) => {
+      const existing = prev[rule.id];
+      if (!existing || Object.keys(existing).length === 0) return prev;
+      return { ...prev, [rule.id]: validatePricingRow(next) };
+    });
+  }
+
+  async function saveRule(rule: PricingRule) {
+    if (savingIds.has(rule.id)) return;
+    const draft = drafts[rule.id] ?? draftFromRule(rule);
+    const nextErrors = validatePricingRow(draft);
+    setRowErrors((prev) => ({ ...prev, [rule.id]: nextErrors }));
+    if (Object.keys(nextErrors).length > 0) {
+      setAnnounce(
+        `Pricing rule ${ruleLabel(rule)} has validation errors — nothing saved.`,
+      );
+      return;
+    }
+    const body = buildPricingPatch(rule, draft);
+    if (!body) return;
+    setSavingIds((prev) => new Set(prev).add(rule.id));
+    try {
+      const result = await patchPricing(body);
+      const updated = result.rule;
+      setRules((prev) =>
+        prev ? prev.map((r) => (r.id === updated.id ? updated : r)) : prev,
+      );
+      setDrafts((prev) => ({ ...prev, [updated.id]: draftFromRule(updated) }));
+      setRowErrors((prev) => ({ ...prev, [updated.id]: {} }));
+      setAnnounce(`Pricing rule ${ruleLabel(updated)} saved.`);
+    } catch (err) {
+      if (isOverwatchAuthError(err)) setAuthExpired(true);
+      setAnnounce(
+        `Pricing update failed: ${err instanceof Error ? err.message : "unknown error"}`,
+      );
+    } finally {
+      setSavingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(rule.id);
+        return next;
+      });
+    }
+  }
+
+  if (authExpired) return <AuthExpiredNotice />;
+
+  if (loading) {
+    return (
+      <div aria-busy="true">
+        <Skeleton className="h-48 bg-slate-800" />
+      </div>
+    );
+  }
+
+  if (error && !rules) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-red-400">
+          Could not load pricing rules: {error}
+        </p>
+        <button
+          type="button"
+          onClick={() => void load(true)}
+          className="rounded-full border border-slate-700 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (!rules) return null;
+
+  return (
+    <Panel>
+      <PanelHeader
+        title="Pricing tiers"
+        action={
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 rounded-full border border-slate-700 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+          >
+            <ArrowClockwise
+              size={12}
+              weight="bold"
+              className={refreshing ? "animate-spin" : undefined}
+            />
+            Refresh
+          </button>
+        }
+      />
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-slate-800 text-left text-[11px] text-slate-400">
+              <th scope="col" className="px-3 py-2 font-medium">Category</th>
+              <th scope="col" className="px-3 py-2 font-medium">Tier</th>
+              <th scope="col" className="px-3 py-2 font-medium">Service / country</th>
+              <th scope="col" className="px-3 py-2 font-medium">Flat fee (₦)</th>
+              <th scope="col" className="px-3 py-2 font-medium">Markup (bps)</th>
+              <th scope="col" className="px-3 py-2 font-medium">Rounding step (₦)</th>
+              <th scope="col" className="px-3 py-2 font-medium">Fixed override (₦)</th>
+              <th scope="col" className="px-3 py-2 font-medium">Active</th>
+              <th scope="col" className="px-3 py-2">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/70">
+            {rules.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="px-3 py-6 text-center text-slate-500">
+                  No pricing rules configured.
+                </td>
+              </tr>
+            ) : (
+              rules.map((rule) => {
+                const draft = drafts[rule.id] ?? draftFromRule(rule);
+                const errors = rowErrors[rule.id] ?? {};
+                const isSaving = savingIds.has(rule.id);
+                const hasChanges = buildPricingPatch(rule, draft) !== null;
+                return (
+                  <tr key={rule.id} className="align-top hover:bg-slate-900/60">
+                    <td className="px-3 py-2 font-mono text-slate-300">
+                      {rule.category}
+                    </td>
+                    <td className="px-3 py-2 text-slate-300">{rule.tier}</td>
+                    <td className="px-3 py-2 text-slate-400">
+                      {rule.serviceKey ?? "—"}
+                      {rule.countryCode !== null ? (
+                        <span className="ml-1 text-slate-500">
+                          cc {rule.countryCode}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-2">
+                      <PricingField
+                        id={`pricing-${rule.id}-fee`}
+                        label={`Flat fee for ${ruleLabel(rule)}`}
+                        value={draft.flatFeeKobo}
+                        hint={formatKobo(draft.flatFeeKobo)}
+                        error={errors.flatFeeKobo}
+                        onChange={(v) => updateDraft(rule, { flatFeeKobo: v })}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <PricingField
+                        id={`pricing-${rule.id}-markup`}
+                        label={`Markup in bps for ${ruleLabel(rule)}`}
+                        value={draft.markupBps}
+                        hint={bpsToPct(draft.markupBps)}
+                        error={errors.markupBps}
+                        onChange={(v) => updateDraft(rule, { markupBps: v })}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <PricingField
+                        id={`pricing-${rule.id}-step`}
+                        label={`Rounding step for ${ruleLabel(rule)}`}
+                        value={draft.roundingStepKobo}
+                        hint={formatKobo(draft.roundingStepKobo)}
+                        error={errors.roundingStepKobo}
+                        onChange={(v) =>
+                          updateDraft(rule, { roundingStepKobo: v })
+                        }
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <PricingField
+                        id={`pricing-${rule.id}-override`}
+                        label={`Fixed override for ${ruleLabel(rule)} (empty = none)`}
+                        value={draft.fixedOverrideKobo}
+                        hint={
+                          draft.fixedOverrideKobo.trim() === ""
+                            ? "none"
+                            : formatKobo(draft.fixedOverrideKobo)
+                        }
+                        error={errors.fixedOverrideKobo}
+                        onChange={(v) =>
+                          updateDraft(rule, { fixedOverrideKobo: v })
+                        }
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <label className="flex w-fit cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={draft.isActive}
+                          onChange={(e) =>
+                            updateDraft(rule, { isActive: e.target.checked })
+                          }
+                          className="size-3.5 accent-sky-600"
+                        />
+                        <span className="sr-only">
+                          Active for {ruleLabel(rule)}
+                        </span>
+                        <span aria-hidden="true">
+                          {draft.isActive ? "Active" : "Inactive"}
+                        </span>
+                      </label>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center justify-end gap-2">
+                        {hasChanges && !isSaving ? (
+                          <StatusBadge status="unsaved" />
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void saveRule(rule)}
+                          disabled={isSaving || !hasChanges}
+                          className="rounded-full border border-slate-700 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {isSaving ? "Saving…" : "Save"}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+      {error ? (
+        <p className="border-t border-slate-800 px-4 py-2 text-xs text-red-400" role="alert">
+          Last refresh failed: {error} — showing previous values.
+        </p>
+      ) : null}
+      <p role="status" aria-live="polite" className="sr-only">
+        {announce}
+      </p>
+    </Panel>
   );
 }

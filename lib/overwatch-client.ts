@@ -286,6 +286,52 @@ export function patchFx(body: FxPatchBody): Promise<FxPatchResult> {
   });
 }
 
+export interface PricingRule {
+  id: string;
+  category: string;
+  tier: string;
+  serviceKey: string | null;
+  countryCode: number | null;
+  flatFeeKobo: string;
+  markupBps: number;
+  roundingStepKobo: string;
+  fixedOverrideKobo: string | null;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface PricingData {
+  rules: PricingRule[];
+}
+
+/** PATCH body — identity fields (category/tier/serviceKey/countryCode) are
+ * immutable and must never be sent; the route rejects them with 400. */
+export interface PricingPatchBody {
+  id: string;
+  flatFeeKobo?: string;
+  markupBps?: number;
+  roundingStepKobo?: string;
+  fixedOverrideKobo?: string | null;
+  isActive?: boolean;
+}
+
+export interface PricingPatchResult {
+  ok: true;
+  rule: PricingRule;
+}
+
+export function getPricing(): Promise<PricingData> {
+  return overwatchFetch<PricingData>("/api/overwatch/pricing");
+}
+
+export function patchPricing(body: PricingPatchBody): Promise<PricingPatchResult> {
+  return overwatchFetch<PricingPatchResult>("/api/overwatch/pricing", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export function getProviders(): Promise<ProvidersData> {
   return overwatchFetch<ProvidersData>("/api/overwatch/providers");
 }

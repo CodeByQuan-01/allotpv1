@@ -8,8 +8,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const links = [
-  { href: "#services", label: "Services" },
-  { href: "#pricing", label: "Pricing" },
+  { href: "/services", label: "OTP Services" },
+  { href: "/smm", label: "SMM Growth" },
+  { href: "/orders", label: "Orders" },
   { href: "#how-it-works", label: "How It Works" },
   { href: "#about", label: "About" },
   { href: "#faq", label: "FAQ" },
@@ -67,17 +68,27 @@ export function Nav() {
           <span className="font-sans font-bold text-lg tracking-tight">AllOTP</span>
         </Link>
 
-        <div className="hidden md:flex items-center gap-6">
-          {links.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              onClick={(e) => scrollToSection(e, link.href)}
-              className="text-sm font-medium text-foreground hover:text-primary transition-colors"
-            >
-              {link.label}
-            </a>
-          ))}
+        <div className="hidden md:flex items-center gap-5 lg:gap-6">
+          {links.map((link) =>
+            link.href.startsWith("#") ? (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={(e) => scrollToSection(e, link.href)}
+                className="text-sm font-medium text-foreground hover:text-primary transition-colors"
+              >
+                {link.label}
+              </a>
+            ) : (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="text-sm font-medium text-foreground hover:text-primary transition-colors"
+              >
+                {link.label}
+              </Link>
+            ),
+          )}
           {signedIn ? (
             <>
               <Link
@@ -123,16 +134,27 @@ export function Nav() {
       {open && (
         <div className="md:hidden border-t border-border bg-background">
           <div className="grid gap-1 px-3 md:px-4 py-3 md:py-4">
-            {links.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                onClick={(e) => scrollToSection(e, link.href)}
-                className="flex items-center justify-between px-2.5 md:px-3 py-2 md:py-2.5 text-sm font-medium text-foreground hover:bg-muted hover:text-primary transition-colors"
-              >
-                {link.label}
-              </a>
-            ))}
+            {links.map((link) =>
+              link.href.startsWith("#") ? (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={(e) => scrollToSection(e, link.href)}
+                  className="flex items-center justify-between px-2.5 md:px-3 py-2 md:py-2.5 text-sm font-medium text-foreground hover:bg-muted hover:text-primary transition-colors"
+                >
+                  {link.label}
+                </a>
+              ) : (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setOpen(false)}
+                  className="flex items-center justify-between px-2.5 md:px-3 py-2 md:py-2.5 text-sm font-medium text-foreground hover:bg-muted hover:text-primary transition-colors"
+                >
+                  {link.label}
+                </Link>
+              ),
+            )}
             {signedIn ? (
               <>
                 <Link

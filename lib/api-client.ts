@@ -136,7 +136,12 @@ export async function fetchDeposits(): Promise<Result<Deposit[]>> {
 
 /**
  * GET /api/deposits/:id — single deposit status (success-page polling).
- * 404 → never-succeeds "pending" mock with mocked: true.
+ *
+ * The per-id route is not deployed yet (BACKEND-ISSUES #3), so on 404 fall
+ * back to the live list endpoint `GET /api/deposits` and resolve the row by
+ * id — status flips to `succeeded` as soon as the webhook credits. If the
+ * list is also unavailable (or the reference isn't a deposit id), return the
+ * honest never-succeeds "pending" mock flagged as mocked.
  */
 export async function fetchDeposit(id: string): Promise<Result<DepositDetail>> {
   try {
@@ -144,6 +149,26 @@ export async function fetchDeposit(id: string): Promise<Result<DepositDetail>> {
       `/api/deposits/${encodeURIComponent(id)}`,
     );
     return { data, mocked: false };
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+  }
+
+  try {
+    const { data: deposits, mocked } = await fetchDeposits();
+    const match = deposits.find((d) => d.id === id);
+    if (match) {
+      return {
+        data: {
+          id: match.id,
+          status: match.status,
+          amountKobo: match.amountKobo,
+          gatewayFeeKobo: match.gatewayFeeKobo ?? null,
+          createdAt: match.createdAt,
+        },
+        mocked: false,
+      };
+    }
+    return { data: mockDepositDetail(id), mocked };
   } catch (err) {
     if (isNotFound(err)) {
       return { data: mockDepositDetail(id), mocked: true };

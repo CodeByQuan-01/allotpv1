@@ -53,6 +53,9 @@ async function SignUpContent({
         siteKey={process.env.TURNSTILE_SITE_KEY ?? ""}
         googleCallbackURL="/account"
         initialError={initialError}
+        googleEnabled={Boolean(
+          process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
+        )}
       />
     </AuthShell>
   );

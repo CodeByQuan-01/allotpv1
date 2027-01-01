@@ -17,10 +17,35 @@ const POLL_INTERVAL_MS = 5000;
 /** ~2 minutes of polling before we settle into the honest "still waiting" note. */
 const MAX_POLLS = 24;
 
+type FailedStatus = "failed" | "expired" | "underpaid";
+
 type Phase =
   | { kind: "polling"; mocked: boolean; exhausted: boolean }
   | { kind: "succeeded"; mocked: boolean }
+  | { kind: "failed"; status: FailedStatus; mocked: boolean }
   | { kind: "error"; message: string };
+
+function isFailedStatus(status: string): status is FailedStatus {
+  return status === "failed" || status === "expired" || status === "underpaid";
+}
+
+const FAILED_COPY: Record<
+  FailedStatus,
+  { title: string; body: string }
+> = {
+  failed: {
+    title: "Payment failed",
+    body: "The payment did not complete, so your wallet was not credited for this deposit. If your bank shows a debit, it is usually reversed automatically — keep this reference and contact support if it doesn't clear.",
+  },
+  expired: {
+    title: "Checkout expired",
+    body: "This checkout session expired before payment was confirmed, so your wallet was not credited. No action is needed — you can start a new deposit anytime.",
+  },
+  underpaid: {
+    title: "Payment underpaid",
+    body: "The amount received was less than the deposit amount, so the deposit could not be credited in full. Our team will reconcile it — keep this reference and contact support if you need help.",
+  },
+};
 
 /**
  * "Awaiting payment confirmation" panel for /deposit/success.
@@ -54,6 +79,10 @@ export function DepositSuccessPanel({ depositId }: { depositId: string | null })
         if (!active) return;
         if (data.status === "succeeded") {
           setPhase({ kind: "succeeded", mocked });
+          return;
+        }
+        if (isFailedStatus(data.status)) {
+          setPhase({ kind: "failed", status: data.status, mocked });
           return;
         }
         if (polls >= MAX_POLLS) {
@@ -155,6 +184,46 @@ export function DepositSuccessPanel({ depositId }: { depositId: string | null })
         <Link href="/wallet" className={primaryButtonClass}>
           View my wallet
         </Link>
+      </div>
+    );
+  }
+
+  if (phase.kind === "failed") {
+    const copy = FAILED_COPY[phase.status];
+    return (
+      <div className="space-y-5 text-center">
+        <WarningCircle
+          size={32}
+          weight="duotone"
+          className="mx-auto text-amber-500"
+          aria-hidden="true"
+        />
+        <div className="space-y-1.5">
+          <h1 className="flex items-center justify-center gap-2 text-xl font-semibold tracking-tight">
+            {copy.title}
+            {phase.mocked && <MockedChip label="Demo data" />}
+          </h1>
+          <p className="mx-auto max-w-md text-sm leading-relaxed text-muted-foreground">
+            {copy.body}
+          </p>
+          <p className="font-mono text-xs tabular-nums text-muted-foreground/80">
+            Reference: <span className="break-all">{depositId}</span>
+          </p>
+        </div>
+        <div className="flex flex-col items-center justify-center gap-2.5 sm:flex-row">
+          <Link href="/deposit" className={primaryButtonClass}>
+            Start a new deposit
+          </Link>
+          <Link
+            href="/deposit/history"
+            className={cn(
+              buttonVariants({ variant: "outline" }),
+              "h-10 rounded-lg px-5 font-medium",
+            )}
+          >
+            View deposit history
+          </Link>
+        </div>
       </div>
     );
   }

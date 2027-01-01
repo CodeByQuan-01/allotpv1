@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { PlusCircle } from "@phosphor-icons/react";
+import { PlusCircle, Wallet as WalletIcon } from "@phosphor-icons/react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -21,11 +21,16 @@ const PRIMARY_CTA_CLASS = cn(
   "h-10 rounded-lg bg-[#2563EB] px-5 font-medium text-white hover:bg-[#1d4ed8]",
 );
 
+const HERO_CTA_CLASS = cn(
+  buttonVariants({ variant: "ghost" }),
+  "h-10 shrink-0 rounded-full border border-white/25 bg-white/15 px-5 font-medium text-white backdrop-blur-sm transition-colors hover:bg-white/25 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#2563EB]",
+);
+
 /**
- * Balance card shared by the dashboard (compact) and the wallet page
- * (full). Handles its own loading/error/retry states; the mocked flag adds
- * a subtle chip (and a note on the full variant) when the wallet API
- * isn't live yet.
+ * Balance card shared by the dashboard (compact, designed for the #2563EB
+ * hero banner) and the wallet page (full). Handles its own
+ * loading/error/retry states; the mocked flag adds a subtle chip (and a note
+ * on the full variant) when the wallet API isn't live yet.
  */
 export function WalletSummaryCard({
   wallet,
@@ -45,13 +50,26 @@ export function WalletSummaryCard({
   const full = variant === "full";
 
   if (loading) {
+    if (!full) {
+      return (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-2.5">
+            <Skeleton className="h-4 w-32 rounded-md bg-white/20" />
+            <Skeleton className="h-9 w-44 rounded-md bg-white/20" />
+            <Skeleton className="h-3.5 w-48 rounded-md bg-white/15" />
+          </div>
+          <Skeleton className="h-10 w-36 shrink-0 rounded-full bg-white/20" />
+        </div>
+      );
+    }
+
     return (
       <Card className="[--card-spacing:--spacing(5)]">
         <CardHeader>
           <CardTitle className="text-muted-foreground">Available balance</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Skeleton className={cn("rounded-md", full ? "h-10 w-48" : "h-8 w-40")} />
+          <Skeleton className="h-10 w-48 rounded-md" />
           <Skeleton className="h-4 w-32 rounded-md" />
           <Skeleton className="h-10 w-36 rounded-lg" />
         </CardContent>
@@ -60,6 +78,27 @@ export function WalletSummaryCard({
   }
 
   if (error || !wallet) {
+    if (!full) {
+      return (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium text-white/85">Available balance</p>
+            <p role="alert" className="text-sm text-white">
+              {error ?? "We couldn't load your balance."}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onRetry}
+            className="h-9 shrink-0 rounded-full border border-white/30 bg-white/15 px-4 text-white hover:bg-white/25 hover:text-white focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#2563EB]"
+          >
+            Try again
+          </Button>
+        </div>
+      );
+    }
+
     return (
       <Card className="[--card-spacing:--spacing(5)]">
         <CardHeader>
@@ -77,6 +116,33 @@ export function WalletSummaryCard({
     );
   }
 
+  if (!full) {
+    return (
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-sm font-medium text-white/85">Available balance</p>
+            {mocked && <MockedChip label="Demo data" />}
+          </div>
+          <p className="text-3xl font-bold tabular-nums tracking-tight text-white sm:text-4xl">
+            {formatKobo(wallet.availableKobo)}
+          </p>
+          <p className="text-xs text-blue-100/85">
+            Held for pending orders:{" "}
+            <span className="font-medium tabular-nums text-white">
+              {formatKobo(wallet.heldKobo)}
+            </span>
+          </p>
+        </div>
+
+        <Link href="/deposit" className={HERO_CTA_CLASS}>
+          <WalletIcon size={17} weight="regular" aria-hidden="true" />
+          Fund Wallet
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <Card className="[--card-spacing:--spacing(5)]">
       <CardHeader>
@@ -86,12 +152,7 @@ export function WalletSummaryCard({
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p
-          className={cn(
-            "font-mono font-semibold tabular-nums tracking-tight",
-            full ? "text-4xl" : "text-2xl",
-          )}
-        >
+        <p className="font-mono text-4xl font-semibold tabular-nums tracking-tight">
           {formatKobo(wallet.availableKobo)}
         </p>
         <p className="text-xs text-muted-foreground">
@@ -100,7 +161,7 @@ export function WalletSummaryCard({
             {formatKobo(wallet.heldKobo)}
           </span>
         </p>
-        {mocked && full && (
+        {mocked && (
           <MockedNote>
             The wallet API isn&apos;t live yet — showing placeholder balances.
             Your real balance updates after your first confirmed deposit.

@@ -29,7 +29,11 @@
       Full loop retest pending on backend issue #1 (sign-up broken). Email link
       shape: `<site>/reset-password/<token>` — matches this page.
 - [x] `/reset-password` — token from `?token=` (API callback redirects here) + new password → `resetPassword`; invalid/expired state with "request new link"
-- [x] `/account` — profile (name, email, verified badge + resend), sign out. **No 2FA section (skipped).**
+- [x] `/account` — profile (name, email, verified badge + resend), **change password**
+      (`authClient.changePassword`), sign out. **Staff-only 2FA enrollment**
+      (`components/account/two-factor-security.tsx` — TOTP setup key + backup codes,
+      visible only to role ∈ support/finance/owner; customers never see it and the API
+      blocks them anyway). Google sign-in button is hidden when OAuth creds are unset.
 - [x] `lib/auth-client.ts` (better-auth client), `lib/auth-errors.ts` (code → plain-English mapping),
       `components/auth/turnstile.tsx` (dependency-free Turnstile widget, `x-captcha-response` header)
 - [x] Nav + hero CTAs now real `<Link>`s to `/sign-up` / `/sign-in` (were dead `/auth/*` routes)
@@ -57,61 +61,58 @@ PENDING (mock-fallback with demo flag): `GET /api/wallet`, `GET /api/deposits`, 
 - [x] `/deposit` — amount input, **₦1,000 min** client validation, fee disclosure
       (1.5% capped ₦2,000 estimate + "fee calculated at checkout"), Proceed → `checkout_url` · ✅ LIVE
       (create itself blocked on BACHS_SECRET_KEY config — BACKEND-ISSUES #2)
-- [x] `/deposit/success` — reads `?deposit_id=`/`?checkout_id=`, "awaiting confirmation" + 5s×24 poll · polls `GET /api/deposits/:id` (missing → honest mock — BACKEND-ISSUES #3)
+- [x] `/deposit/success` — reads `?deposit_id=`/`?checkout_id=`, "awaiting confirmation" + 5s×24 poll · `fetchDeposit` falls back to live `GET /api/deposits` list (resolves by id → real status incl. succeeded/failed/expired/underpaid; BACKEND-ISSUES #3)
 - [x] `/deposit/history` — deposits table · ✅ LIVE `GET /api/deposits`
 - [x] Session-aware nav (Dashboard/Account when signed in) + sign-in redirect → `/dashboard`
 - [x] Client-side auth guards on dashboard/wallet/history (redirect → /sign-in?callbackURL=); /deposit handles 401 inline by design
 
-## Orders wave — NEW APIs landed Dec 29 (not yet built)
+## Orders wave — ✅ BUILT (Jan 1)
 
 `GET`+`POST /api/orders` and `GET`+`POST /api/smm-orders` are LIVE (anonymized,
-rate-limited, emailVerified-gated). Catalog endpoints still missing (BACKEND-ISSUES #4).
+rate-limited, emailVerified-gated). Catalog endpoints landed (BACKEND-ISSUES #4 resolved).
 
-- [ ] `/orders` — OTP order history from `GET /api/orders` (statuses per docs/10 §4:
-      pending countdown, received = copyable OTP code, partial/refund reasons, needs_reconcile)
-- [ ] `/orders` SMM tab — "Still Dropping" progress bar from `GET /api/smm-orders`
-- [ ] Purchase flows (`POST /api/orders`, `/api/smm-orders`) — BLOCKED until catalog
-      endpoints land (no way to discover serviceKey/country/min-max/price)
-- [ ] Wire dashboard "Orders" quick-action tile (currently "coming soon") to `/orders`
+- [x] `/orders` — OTP order history from `GET /api/orders` (statuses per docs/10 §4:
+      pending **countdown to `expiresAt`** with elapsed-timer fallback, received = copyable
+      OTP code, refund reasons, needs_reconcile)
+- [x] `/orders` SMM tab — determinate "Still Dropping" progress bar (delivered/quantity,
+      BigInt math) from `GET /api/smm-orders`, indeterminate fallback for legacy rows
+- [x] Purchase flows (`POST /api/orders`, `/api/smm-orders`) — wired via `/services/[app]`
+      + `/smm/order` against the SSR catalog (one pricing path with the backend)
+- [x] Dashboard "Orders" quick-action tile → `/orders`
 
-## Phase C — Legal pages
+## Phase C — Legal pages — ✅ BUILT
 
-- [ ] `/terms` — full legal copy (replace placeholder). Must state: wallets **non-withdrawable**,
-      refunds go only to non-withdrawable wallet, third-party platforms may reject/ban accounts
-      created with temp numbers, customer pays 1.5% deposit fee
-- [ ] `/acceptable-use` — full legal copy (replace placeholder). Must state: third-party ban risk,
-      geo-restrictions (IR, KP, MM blocked), no fraud/abuse usage
+- [x] `/terms` — full legal copy. States: wallets **non-withdrawable**, refunds go only to the
+      non-withdrawable wallet, third-party platforms may reject/ban accounts created with temp
+      numbers, customer pays the 1.5% deposit fee
+- [x] `/acceptable-use` — full legal copy. States: third-party ban risk, geo-restrictions
+      (IR, KP, MM blocked), no fraud/abuse usage
 
-## Phase D — OTP storefront & orders
+## Phase D — OTP storefront & orders — ✅ BUILT
 
-- [ ] `/services` — OTP catalog grid (6–8 popular apps), server-rendered, prices from
-      `pricing_rules` · **[PENDING API]** `GET /api/services` (or SSR)
-- [ ] `/services/[app]` — app detail: country picker, price, "Buy number" → order creation +
-      wallet-hold confirmation dialog · **[PENDING API]** `POST /api/orders`
-- [ ] `/orders` — order history with status handling:
-  - `pending` → "Waiting for SMS" + countdown to expiry
+- [x] `/services` — OTP catalog grid, server-rendered from `getOtpCatalog()` (SSR; the
+      `GET /api/services` endpoint shares the same loader). Real names/countries/prices.
+- [x] `/services/[app]` — app detail: country, price, "Buy number" → `POST /api/orders`
+      with a wallet-hold confirmation dialog + 401/402/403/422/429/5xx handling.
+- [x] `/orders` — order history with status handling (see Orders wave above):
+  - `pending` → "Waiting for SMS" + countdown to `expiresAt`
   - `received` → OTP code (JetBrains Mono, `tabular-nums`, copy button) + phone number
   - `captured` → "Fulfilled"
   - `released` / `refunded` / `expired` → "Expired / Cancelled" + reason + refund amount
   - `cancelled` → "Cancelled" + reason (`user_canceled`)
   - `needs_reconcile` → "Confirming order…" (never show raw error)
-  - Reason codes shown plainly: `no_sms_received`, `otp_expired`, `user_canceled`,
-    `provider_error`, `out_of_stock`, `price_guard_exceeded`
-  - Anonymized tier labels only (`Option A — Standard` etc.)
-  · **[PENDING API]** `GET /api/orders`, `GET /api/orders/:id`
-- [ ] Order status badge/pill component + countdown component (shared)
+  - Reason codes shown plainly; anonymized tier labels only
+- [x] Order status badge/pill + countdown components (shared: `components/orders/*`)
 
-## Phase E — SMM storefront & orders
+## Phase E — SMM storefront & orders — ✅ BUILT
 
-- [ ] `/smm` — catalog (3–4 starter highlights + "View all →"), Option A/B labels,
-      `Default`-type services only · **[PENDING API]** `GET /api/smm/services` (or SSR)
-- [ ] `/smm/order` — link input with **live client-side validation** (strict `https://`,
-      platform-specific URL patterns), metric selector, quantity with min/max enforcement,
-      price preview; reject overlapping URL+metric orders with clear error;
-      no drip-feed/runs/interval controls in v1 · **[PENDING API]** `POST /api/smm-orders`
-- [ ] `/orders` SMM tab — "Still Dropping" progress bar (start_count → delivered),
-      `partial` → refunded amount shown, `canceled` → full refund shown ·
-      **[PENDING API]** `GET /api/smm-orders`
+- [x] `/smm` — catalog server-rendered from `getSmmCatalog()` (SSR; `GET /api/smm/services`
+      shares the loader), `Default`-type services only, real "from" prices.
+- [x] `/smm/order` — link input with live client-side validation (strict `https://`,
+      platform-specific patterns), quantity with min/max enforcement, exact BigInt price
+      preview; 409 overlapping URL+metric orders surface a clear error; no drip-feed in v1.
+- [x] `/orders` SMM tab — determinate "Still Dropping" bar (delivered/quantity);
+      `partial`/`canceled` refunded amounts shown.
 
 ## Phase F — Shared polish
 
@@ -127,19 +128,39 @@ rate-limited, emailVerified-gated). Catalog endpoints still missing (BACKEND-ISS
 All 6 API routes are LIVE (contracts read from source; all gated by `requireOverwatch`:
 session + role ∈ {support,finance,owner} + twoFactorEnabled). Dark slate theme, pinned KPI strip.
 
-- [ ] `app/overwatch/layout.tsx` — dark theme wrapper + client-side role/2FA guard + pinned KPI live strip (poll ~30s) · ✅ `GET /api/overwatch/kpi`
-- [ ] Solvency & Runway card (User Liability, Provider Float w/ per-provider USD cents, Realized Net Profit breakdown, do-not-withdraw-below banner) · ✅ `GET /api/overwatch/solvency`
-- [ ] Refunds & Failed Orders — filterable (type/status/date/limit) + **CSV export** (API `?format=csv`) · ✅ `GET /api/overwatch/refunds`
-- [ ] FX & Repricing — spread_bps / manual override / base rate form (**PATCH**), effective rate + stale-24h warning, preview calculator table ($0.20/$0.50/$1/$5 w/ costGuardOk), pricing tiers **read-only** (⚠️ no tier PATCH endpoint exists — flag gap) · ✅ `GET/PATCH /api/overwatch/fx`
-- [ ] Provider Toggles — per-provider enabled switch + mode override select (mock/live_test/live/env), circuit-breaker + balance-staleness indicators · ✅ `GET/PATCH /api/overwatch/providers`
-- [ ] Audit Log — filterable (provider/reason/date) + pagination (limit/offset/total) · ✅ `GET /api/overwatch/audit`
-- [ ] Provider names ARE allowed here (internal console) — never on customer surfaces
+- [x] `app/overwatch/layout.tsx` — dark theme wrapper + client-side role/2FA guard + pinned KPI live strip (poll ~30s) · ✅ `GET /api/overwatch/kpi`
+- [x] Solvency & Runway card (User Liability, Provider Float w/ per-provider USD cents, Realized Net Profit breakdown, do-not-withdraw-below banner) · ✅ `GET /api/overwatch/solvency`
+- [x] Refunds & Failed Orders — filterable (type/status/date/limit) + **CSV export** (API `?format=csv`) · ✅ `GET /api/overwatch/refunds`
+- [x] FX & Repricing — spread_bps / manual override / base rate form (**PATCH**), effective rate + stale-24h warning, preview calculator table ($0.20/$0.50/$1/$5 w/ costGuardOk), **editable pricing tiers** (per-row diff-only PATCH) · ✅ `GET/PATCH /api/overwatch/fx` + `GET/PATCH /api/overwatch/pricing`
+- [x] Provider Toggles — per-provider enabled switch + mode override select (mock/live_test/live/env), circuit-breaker + balance-staleness indicators · ✅ `GET/PATCH /api/overwatch/providers`
+- [x] Audit Log — filterable (provider/reason/date) + pagination (limit/offset/total) · ✅ `GET /api/overwatch/audit`
+- [x] Provider names ARE allowed here (internal console) — never on customer surfaces
+- Built files: `app/overwatch/{page,layout,refunds,fx,providers,audit}.tsx`, `components/overwatch/**`, `lib/overwatch-client.ts` — all 6 pages 200, `next build` green (verified Dec 29).
 
-## Blocked / waiting on backend (do NOT build yet)
+## Blocked / waiting on backend
 
-- [ ] **Rentals** `/rentals` — wait for Phase 4b (`RentProvider`)
-- [ ] Customer orders/services/SMM screens — routes still PENDING (`/api/orders`, `/api/services`,
-      `/api/smm-orders`, `/api/smm/services`); build when they land (mock-first per docs/10 §0 if needed)
-- [ ] Deposit-history/success live polling — **[PENDING API]** until `GET /api/deposits*` lands
-      (mock-fallback meanwhile, flagged in UI)
-- [ ] Overwatch pricing-tier editing — no PATCH endpoint for `pricing_rules` yet (display-only for now)
+- [ ] **Rentals** `/rentals` storefront — backend API has LANDED (`GET /api/rentals`,
+      `/catalog`, `/[id]`, `/cancel`, `/extend`, `/messages`; deployed, 401 unauth). Frontend
+      not built yet (Phase 4b UI). The landing "Rentals" band is marked **Coming soon**. Build
+      against the contract in `docs/11-rentals-api.md`.
+- [x] Customer orders/services/SMM screens — **built** (Orders wave + Phases D/E).
+- [x] Deposit-history/success live polling — `GET /api/deposits` + `GET /api/deposits/:id` are
+      live; the success page polls `:id` (list fallback retained).
+- [x] Overwatch pricing-tier editing — **done** via `GET/PATCH /api/overwatch/pricing`.
+
+## Landing honesty pass — ✅ DONE (Jan 1)
+
+Landing + marketing surfaces now render only real, orderable products from the live
+catalog (no invented prices/services):
+
+- [x] `/` OTP + SMM sections server-rendered from `getOtpCatalog()` / `getSmmCatalog()`
+      (real names, real ₦ prices, real links to `/services/<key>` + `/smm/order?service=<id>`);
+      fake "preview a demo number / simulate SMS" and "live total" modals removed.
+- [x] `ProductsSection` — real "from" prices, CTAs → `/services` + `/smm`; nonexistent
+      "Emails" band removed; dead `#anchor` CTAs fixed.
+- [x] `ServicesSection` — SMS OTP card links to `/services`; Rentals marked "Coming soon";
+      nonexistent Email-OTP card removed; fake live countdown removed.
+- [x] Hero tagline, marquee, FAQ, and how-it-works no longer advertise email OTP / rentals /
+      "300+ platforms" / "190+ countries"; FAQ fee wording corrected (customer pays 1.5%).
+- [x] Footer placeholder toast links removed (only real Terms + Acceptable Use remain);
+      dead legacy components deleted (`components/data.ts`, `otp-app-card.tsx`, `smm-card.tsx`).

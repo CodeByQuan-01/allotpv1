@@ -24,15 +24,15 @@ const FAQ_CATEGORIES: FaqCategory[] = [
     items: [
       {
         q: "What is AllOTP?",
-        a: "AllOTP is a prepaid wallet marketplace for Nigerian customers buying temporary SMS/OTP verification numbers, long-term number rentals, and social media growth services. All pricing is in Naira with instant delivery.",
+        a: "AllOTP is a prepaid wallet marketplace for Nigerian customers buying temporary SMS/OTP verification numbers and social media growth services. All pricing is in Naira.",
       },
       {
         q: "What services does AllOTP offer?",
-        a: "We offer SMS OTP verification for 300+ platforms (WhatsApp, Telegram, Google, etc.), email OTP verification, long-term number rentals (1-12 months), and social media growth services (Instagram, TikTok, YouTube, etc.).",
+        a: "We offer SMS OTP verification numbers for popular apps — WhatsApp, Telegram, Google/Gmail, and OpenAI/ChatGPT — plus social media growth for Instagram and TikTok (followers and likes). New services are added regularly.",
       },
       {
         q: "How do wallet deposits work?",
-        a: "Fund your NGN wallet via bank transfer to your dedicated virtual bank account. Your balance updates as soon as your transfer is confirmed. Minimum deposit is ₦1,000. We absorb the 1.5% processing fee.",
+        a: "Fund your NGN wallet via bank transfer or OPay. Your balance updates as soon as your transfer is confirmed. Minimum deposit is ₦1,000. A 1.5% processing fee (capped at ₦2,000) is added on top at checkout and is paid by you, the customer.",
       },
       {
         q: "Can I withdraw unspent funds from my wallet?",
@@ -40,11 +40,11 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Is AllOTP available outside Nigeria?",
-        a: "Our services are primarily for Nigerian customers paying in Naira. However, we provide verification numbers from 190+ countries including USA, UK, Canada, and more.",
+        a: "Our services are primarily for Nigerian customers paying in Naira. We currently offer numbers for a selection of countries and are expanding coverage.",
       },
       {
         q: "How do I contact support?",
-        a: "Email us at allotpofficial@gmail.com or reach out via Telegram @allotp_support_bot for 24/7 support. We typically respond within 2-4 hours.",
+        a: "Email us at allotpofficial@gmail.com and we typically respond within 2-4 hours.",
       },
     ],
   },
@@ -68,63 +68,11 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "What platforms do you support?",
-        a: "We support 300+ platforms including WhatsApp, Telegram, Google/Gmail, Instagram, Facebook, TikTok, OpenAI/ChatGPT, Amazon, Apple, Netflix, and many more.",
+        a: "We currently support WhatsApp, Telegram, Google/Gmail, and OpenAI/ChatGPT, with more apps added regularly. See the services page for the current list.",
       },
       {
         q: "What if I don't receive the code?",
         a: "If you don't receive the code within the expiration window (usually 10-20 minutes), the order will automatically expire and you'll receive a full refund to your wallet.",
-      },
-    ],
-  },
-  {
-    id: "email-otp",
-    label: "Email OTP",
-    heading: "Email OTP questions",
-    count: 4,
-    items: [
-      {
-        q: "How does email OTP verification work?",
-        a: "We provide temporary email addresses to receive verification codes for platforms that send OTP by email instead of SMS. The code appears in your AllOTP dashboard instantly.",
-      },
-      {
-        q: "How long does an email inbox last?",
-        a: "Email inboxes are temporary and typically last 10-30 minutes depending on the service. You'll see the expiration time before making your purchase.",
-      },
-      {
-        q: "Can I keep an email address after verification?",
-        a: "No, email addresses are temporary and single-use. Once you receive the verification code, the inbox is automatically deleted for security.",
-      },
-      {
-        q: "What if I don't receive the email?",
-        a: "If the email doesn't arrive within the expiration window, you'll receive an automatic refund to your wallet. Most emails are delivered within 1-3 minutes.",
-      },
-    ],
-  },
-  {
-    id: "number-rentals",
-    label: "Number Rentals",
-    heading: "Number rental questions",
-    count: 5,
-    items: [
-      {
-        q: "What are number rentals?",
-        a: "Number rentals let you keep the same phone number for days, weeks, or months (1-12 months). This is ideal for WhatsApp Business, Telegram, Instagram accounts, and multi-factor authentication.",
-      },
-      {
-        q: "How do I extend a rental?",
-        a: "You can extend your rental anytime from your dashboard. Extensions are priced based on the remaining duration and are automatically deducted from your wallet balance.",
-      },
-      {
-        q: "Can I receive multiple SMS on a rented number?",
-        a: "Yes, rented numbers can receive unlimited SMS messages throughout the rental period. This is perfect for services that require ongoing verification.",
-      },
-      {
-        q: "What happens when my rental expires?",
-        a: "When your rental expires, the number is released back to the pool. You'll receive a notification before expiration, and you can extend if you want to keep the number.",
-      },
-      {
-        q: "Can I switch to a different number during rental?",
-        a: "No, once you purchase a rental, the number is assigned to you for the entire duration. If you need a different number, you'll need to purchase a new rental.",
       },
     ],
   },
@@ -136,7 +84,7 @@ const FAQ_CATEGORIES: FaqCategory[] = [
     items: [
       {
         q: "What social media platforms do you support?",
-        a: "We support Instagram, TikTok, YouTube, Facebook, Twitter/X, and Telegram. Services include followers, likes, views, subscribers, and engagement packages.",
+        a: "We currently support Instagram and TikTok — followers and likes. More platforms and metrics are coming soon.",
       },
       {
         q: "Is my account password required?",
@@ -144,7 +92,7 @@ const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "How long do social media orders take?",
-        a: "Delivery times vary by service: Instagram followers (1-6 hours), TikTok likes (30 min - 2 hours), YouTube views (1-12 hours). You'll see estimated delivery time before ordering.",
+        a: "Delivery times vary by service. You'll see an estimated delivery time before ordering, and in-progress orders show live delivery progress on your Orders page.",
       },
       {
         q: "Do you offer refill guarantees?",
@@ -228,7 +176,7 @@ export function AllotpFaq() {
           </h1>
 
           <p className="mt-4 text-[14px] leading-[1.55] text-[#0F172A]/70">
-            Find quick answers about SMS OTP, email OTP, number rentals, and social media growth. Choose a topic to get started.
+            Find quick answers about SMS OTP and social media growth. Choose a topic to get started.
           </p>
 
           <nav

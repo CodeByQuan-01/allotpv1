@@ -185,39 +185,6 @@ function WhatsAppIcon({ className = "w-[18px] h-[18px] shrink-0" }: { className?
   );
 }
 
-function GmailIcon({ className = "w-[18px] h-[18px] shrink-0" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <rect
-        x="2"
-        y="5"
-        width="20"
-        height="14"
-        rx="2.5"
-        fill="#FFFFFF"
-        stroke="#BFDBFE"
-        strokeWidth="1"
-      />
-      <path
-        d="M4 18V8.5l8 5.8 8-5.8V18"
-        fill="none"
-        stroke="#EA4335"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-      />
-      <path d="M4 8.5V18" stroke="#4285F4" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M20 8.5V18" stroke="#34A853" strokeWidth="2.4" strokeLinecap="round" />
-      <path
-        d="M4 7.5l8 6 8-6"
-        fill="none"
-        stroke="#FBBC05"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 function InstagramIcon({ gradientId, className = "w-[18px] h-[18px] shrink-0" }: { gradientId: string; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
@@ -527,7 +494,7 @@ export function HowItWorks() {
             index={2}
             badge="Step 03 / 04"
             title="Choose the service you need"
-            description="Pick from SMS OTP, email OTP, or social media boost packages. Prices and availability are shown clearly before you confirm your order."
+            description="Pick from SMS OTP or social media boost packages. Prices and availability are shown clearly before you confirm your order."
             isVisible={visibleSteps.has(2)}
             reducedMotion={reducedMotion}
             stepRef={(el) => {
@@ -546,10 +513,6 @@ export function HowItWorks() {
                 <span>SMS OTP</span>
               </div>
               <div className="h-[38px] px-3 rounded-[10px] bg-[#DBEAFE]/40 border border-[#BFDBFE]/70 hover:border-[#2563EB]/40 hover:bg-[#DBEAFE]/70 flex items-center gap-2 text-[10.5px] font-medium text-[#0F172A] transition">
-                <GmailIcon />
-                <span>Email OTP</span>
-              </div>
-              <div className="col-span-2 h-[38px] px-3 rounded-[10px] bg-[#DBEAFE]/40 border border-[#BFDBFE]/70 hover:border-[#2563EB]/40 hover:bg-[#DBEAFE]/70 flex items-center justify-center gap-2 text-[10.5px] font-medium text-[#0F172A] transition">
                 <InstagramIcon gradientId="ig-grad-services" />
                 <span>Social Media Boost</span>
               </div>
@@ -588,12 +551,7 @@ export function HowItWorks() {
                 subtitle="Code received"
                 status="READY"
               />
-              <OrderRow
-                icon={<GmailIcon />}
-                title="Email OTP"
-                subtitle="Verification code delivered"
-                status="DELIVERED"
-              />
+
               <OrderRow
                 icon={<InstagramIcon gradientId="ig-grad-orders" />}
                 title="Social Media Boost"
