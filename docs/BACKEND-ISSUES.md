@@ -24,24 +24,39 @@ frontend is now wired to all of them. Status of the open items below:
   (401 unauth). The Overwatch FX page now renders an editable tiers table
   (diff-only PATCH bodies; immutable identity fields are never sent).
   *Authenticated re-test pending.*
-- **#6 orders `expiresAt` — LANDED.** `GET /api/orders` now returns `expiresAt`
-  (ISO, non-null only for pending/canceling; estimate = dispatch/created + 20
-  min). The `/orders` OTP tab shows an honest "Auto-refund in MM:SS" countdown
-  and falls back to the elapsed timer when it is null. *Authenticated re-test
-  pending.*
-- **#7 SMM progress fields — LANDED.** `GET /api/smm-orders` now returns
-  `serviceName`, `startCount`, `remains`, `delivered`. The `/orders` SMM tab
-  shows a real determinate "Still Dropping" bar (delivered/quantity, BigInt
-  math) with an indeterminate fallback for legacy rows. The
-  out-of-range-quantity-still-creates-a-released-row quirk noted below may
-  persist. *Authenticated re-test pending.*
+- **#6 orders `expiresAt` — ✅ RESOLVED (E2E-verified).** `GET /api/orders`
+  returns `expiresAt` (ISO, non-null for pending/canceling; estimate =
+  dispatch/created + 20 min). The Jan 1 live E2E confirmed a non-null
+  `expiresAt` on a real pending order; the `/orders` OTP tab shows an honest
+  "Auto-refund in MM:SS" countdown.
+- **#7 SMM progress fields — ⚠️ PARTIAL (fields returned, values broken).**
+  `GET /api/smm-orders` returns `serviceName`, `startCount`, `remains`,
+  `delivered`, but the Jan 1 E2E found the values don't populate: `serviceName`
+  is always null (**#10**) and `startCount`/`remains`/`delivered` stay null
+  during normal delivery (**#11**), so the determinate bar rarely shows. The
+  frontend degrades gracefully to an indeterminate bar.
 - **#8 rentals — API LANDED, frontend UI pending.** `GET /api/rentals`,
   `/api/rentals/catalog`, `/api/rentals/[id]`, `/cancel`, `/extend`, `/messages`
   are deployed (401 unauth). There is no `/rentals` storefront yet (Phase 4b
   UI); the landing "Rentals" band is marked **Coming soon**. Build it against
   the contract in `docs/11-rentals-api.md` when confirmed.
+- **#9 SMM cost/margin leak — 🔴 NEW (OPEN).** `/api/smm/services` + the
+  `/smm/order` SSR payload ship the raw upstream cost (`rateMicroUsd`) and the
+  full margin formula (`markupBps`/`flatFeeKobo`/FX). Details below.
+- **#10 `serviceName` always null — 🐞 NEW (backend bug).** The SMM order INSERT
+  never sets `smm_service_id`. Details below.
+- **#11 SMM progress fields never populate — ⚠️ NEW (backend gap).** The worker
+  doesn't persist `start_count`/`remains` during delivery. Details below.
 - **#2 `BACHS_SECRET_KEY` — still OPEN (config).** Unchanged; the live deposit
   checkout redirect remains blocked until the secret is populated.
+
+**Live authenticated E2E retest — DONE (Jan 1).** Full order flow verified on
+`:3000` + the dev DB: sign-up → email verify → seed wallet → `POST /api/orders`
+(Telegram, charged ₦900) → `POST /api/smm-orders` (Instagram Followers, ₦500) →
+wallet holds exact (₦10,000 → ₦8,600 available / ₦1,400 held, ledger matches) →
+`expiresAt` non-null → 401 without session. All test data then deleted (DB
+verified back to 0 e2e rows). Pricing audit: every retail price = upstream cost +
+our markup (64–72% margins), API prices match to the kobo, 83% cost-guard passes.
 
 Housekeeping: `next build` green, `tsc --noEmit` clean, all pages 200 on
 `:3000`. NOTE — the committed `app/api/services/route.ts` + `app/api/smm/services/
@@ -170,7 +185,10 @@ read-only with a "Tier editing API not exposed yet" note, so nothing is blocked.
 
 ---
 
-## 6. ⚠️ OPEN (GAP, UX-minor) — `GET /api/orders` has no expiry timestamp
+## 6. ✅ RESOLVED (Jan 1 E2E) — `GET /api/orders` expiry timestamp
+
+> **Status:** backend now returns `expiresAt`; verified live (non-null on a real
+> pending order). Original gap description kept below for history.
 
 docs/10 §4 asks `/orders` to show a **countdown to expiry** for `pending`
 orders. The live `GET /api/orders` row returns only `id, status, chargedKobo,
@@ -187,7 +205,12 @@ window) when available.
 
 ---
 
-## 7. ⚠️ OPEN (GAP, UX-minor) — `GET /api/smm-orders` has no progress fields
+## 7. ⚠️ PARTIAL (Jan 1 E2E) — `GET /api/smm-orders` progress fields
+
+> **Status:** the fields (`serviceName`, `startCount`, `remains`, `delivered`)
+> are now returned, but their values don't populate — see **#10** (serviceName
+> null) and **#11** (progress never persisted). Original description kept below
+> for history.
 
 docs/10 §5 asks the SMM orders tab for a "Still Dropping" **progress bar
 (start_count → delivered)**. The live response returns `id, status, metric,
@@ -221,6 +244,99 @@ docs/10 §6 says do not build rental UI until Phase 4b ships.
 
 **Frontend action:** `/rentals` remains unbuilt; waiting for schema + routes +
 docs update. Note the existing provider adapter is committed by backend only.
+
+---
+
+## 9. 🔴 OPEN (SECURITY / BUSINESS-SECRET) — SMM surface leaks upstream cost + margin formula
+
+**Severity:** HIGH for pricing secrecy. The SMM catalog ships the raw upstream
+cost rate AND the full retail-pricing formula to any visitor's browser.
+
+**Evidence (Jan 1 audit + curl):** `GET /api/smm/services` returns, per item,
+`rateMicroUsd` (e.g. `"900000"` = $0.90 per 1,000 IG followers — the exact
+upstream cost) plus a top-level `pricing` block
+(`fxRateMicroNgN: "1568000000"`, `flatFeeKobo`, `markupBps: 4000/5500`,
+`roundingStepKobo`). The same data is embedded in the `/smm/order`
+server-rendered RSC flight payload (`rateMicroUsd` ×3 + the `pricing` object).
+A customer can therefore (a) compute our exact landed cost for any quantity
+(`rate × qty / 1000`) and (b) invert the retail formula to recover our margin —
+the margin is derivable from `markupBps` + any retail price even without the cost.
+
+**Root cause:** the browser-side live price preview (`computeSmmPriceKobo` in
+`lib/pricing-preview.ts`) needs the rate + tier pricing client-side, so
+`lib/catalog-smm.ts` (`getSmmCatalog`) includes `rateMicroUsd` + the `pricing`
+snapshots in `SmmCatalogItem` / `SmmCatalogData`. The OTP catalog is clean (no
+cost fields) — this is SMM-only.
+
+**Expected fix (backend-led, preferred):** add a price-preview endpoint (e.g.
+`GET /api/smm/services/:id/price?qty=N`) that resolves the price server-side and
+returns ONLY the kobo amount; drop `rateMicroUsd` + the `pricing` block from the
+public `/api/smm/services` payload and from the SSR catalog handed to the order
+form. Frontend will switch the order form to the preview endpoint.
+**Interim frontend-only option (if backend can't ship quickly):** strip
+`rateMicroUsd` + `pricing` from `getSmmCatalog()` and drop the arbitrary-quantity
+live preview (show the server-computed min-qty "from" price; exact price at
+submit) — closes the leak now but loses the live preview. *Awaiting owner
+decision: backend endpoint vs frontend interim.*
+
+**Recheck steps (frontend):** curl `/api/smm/services` + the `/smm/order` HTML →
+confirm no `rateMicroUsd` / `markupBps` / `fxRateMicroNgN`; confirm the order
+form still shows a price (new endpoint or min-qty fallback).
+
+---
+
+## 10. 🐞 OPEN (BUG) — `serviceName` is always null on SMM orders
+
+**Severity:** MEDIUM (cosmetic on the frontend, but a data-integrity bug).
+
+**Evidence (Jan 1 E2E + code read):** a freshly placed SMM order returns
+`serviceName: null` from `GET /api/smm-orders`. Root cause: the order INSERT in
+`dispatchSmmOrder` (`packages/providers/src/smm/dispatch.ts` ~232–251) sets
+`userId, status, metric, link, quantity, rateMicroUsd, …, chargedKobo` but
+**never sets `smmServiceId`**, so `smm_orders.smm_service_id` stays NULL. The GET
+left-joins `smm_services` on `smm_service_id` to resolve `serviceName`, so it can
+never match. The route DOES receive + validate the curated `smmServiceId` UUID —
+it just isn't threaded through to the INSERT.
+
+**Impact:** the `/orders` SMM tab can't show the curated service name; it falls
+back to the metric label (e.g. "Instagram followers"). No crash, but the name
+never renders for any order.
+
+**Expected fix (backend):** pass the curated `service.id` into
+`dispatchSmmOrder` and add `smmServiceId: params.smmServiceId` to the
+`.values({...})` INSERT in dispatch.ts.
+
+**Recheck steps (frontend):** place an SMM order → `GET /api/smm-orders` →
+`serviceName` should equal the curated name (e.g. "Instagram Followers").
+
+---
+
+## 11. ⚠️ OPEN (GAP) — SMM progress fields never populate during delivery
+
+**Severity:** MEDIUM (the docs/10 §5 "Still Dropping" progress bar can't show
+real progress).
+
+**Evidence (Jan 1 E2E + code read):** for a normal pending→in-progress order,
+`startCount`, `remains`, and `delivered` all stay `null`. The upstream panel DOES
+report these (`packages/providers/src/smm/client.ts` parses `start_count` /
+`remains` into its response type), but nothing persists them:
+- `start_count` is **never written** anywhere (no worker/provider code sets it).
+- `remains` is **only written on `Partial` reconciliation**
+  (`apps/worker/src/poll-smorders.ts:287`), not during normal delivery.
+- `delivered` is derived API-side as `quantity − remains`, so it stays null while
+  `remains` is null.
+
+**Impact:** the `/orders` SMM tab's determinate progress bar (delivered/quantity)
+essentially never appears — orders show the indeterminate "Still Dropping" bar
+until a partial reconciliation happens to set `remains`.
+
+**Expected fix (backend):** in the SMM status poller, persist `start_count` (and
+`remains`/delivered) from the provider's reported progress on each poll (not just
+on partial), so `GET /api/smm-orders` can drive a real progress bar.
+
+**Recheck steps (frontend):** place an SMM order → let the worker poll →
+`GET /api/smm-orders` should show non-null `startCount`/`remains`/`delivered` for
+an in-progress order; the orders tab should render a determinate bar.
 
 ---
 
