@@ -160,9 +160,29 @@ export interface OtpProvider {
   cancel(orderId: string): Promise<CancelResult>;
 }
 
+/** Statuses whose Response must be constructed with a null body (fetch spec). */
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304]);
+
 /**
- * Wrap a fetch call with a hard 10s timeout. Timeouts count toward the
- * circuit breaker (network_error / timeout / server_error).
+ * Wrap a fetch call with a hard timeout that covers the FULL response
+ * consumption — headers AND body.
+ *
+ * P2-7: the abort timer used to be cleared once HEADERS arrived, so a server
+ * that sends headers then stalls (slow-body response) hung the caller forever
+ * and pinned a worker tick. The body is now read INSIDE the guarded scope; an
+ * AbortError during the body read maps to "timeout" via the existing catch.
+ *
+ * The buffered text is returned as a synthesized Response. All callers read
+ * .text()/.json() or check .ok/.status — buffered text preserves both.
+ * `content-encoding` and `content-length` are STRIPPED: the buffered text is
+ * already DECODED, and keeping gzip/br headers (or a stale length) breaks
+ * downstream .json()/.text() handling.
+ *
+ * NOTE: provider responses here are small JSON payloads. The ~20MB SMSPool
+ * /request/pricing endpoint is intentionally NOT used anywhere in this codebase
+ * (audit-verified), so buffering the full body is safe.
+ *
+ * Timeouts count toward the circuit breaker (network_error / timeout / server_error).
  */
 export async function fetchWithTimeout(
   url: string,
@@ -173,7 +193,16 @@ export async function fetchWithTimeout(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
-    return response;
+    // Read the body while the timeout is still armed (P2-7).
+    const text = await response.text();
+    const headers = new Headers(response.headers);
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    return new Response(NULL_BODY_STATUSES.has(response.status) ? null : text, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new ProviderError("timeout", `Request to ${url} timed out after ${timeoutMs}ms`, undefined);

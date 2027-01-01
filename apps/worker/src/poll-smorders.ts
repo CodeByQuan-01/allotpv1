@@ -38,8 +38,65 @@ const BATCH_SIZE = 100; // batch cap
 const BATCH_SPACING_MS = 1_000; // ~1 second apart
 const STAGNANT_THRESHOLD_MIN = 60; // back off orders stagnant > 60 min
 
+// P2-9: stagnant-order backoff. Orders whose upstream hasn't updated in
+// > STAGNANT_THRESHOLD_MIN are re-polled only every STAGNANT_POLL_INTERVAL_MS
+// instead of every 30s tick; fresh orders keep the full 30s cadence.
+const STAGNANT_POLL_INTERVAL_MS = 10 * 60 * 1000;
+/** Bound the in-memory tracking map so a long-lived worker can't grow it forever. */
+const MAX_TRACKED_ORDERS = 5_000;
+
+/** Last time each order was actually polled (order id → epoch ms). Bounded. */
+const lastPolledAtMs = new Map<string, number>();
+
 function isTerminal(status: SmOrderStatus): boolean {
   return status === "Completed" || status === "Partial" || status === "Canceled";
+}
+
+/** True when the order row hasn't moved upstream for longer than the threshold. */
+export function isOrderStagnant(updatedAt: Date, nowMs: number): boolean {
+  return nowMs - updatedAt.getTime() > STAGNANT_THRESHOLD_MIN * 60_000;
+}
+
+/**
+ * Decide whether an order should be polled on this tick. Fresh orders always
+ * pass; stagnant orders pass at most once per STAGNANT_POLL_INTERVAL_MS.
+ * Records the poll timestamp whenever it returns true.
+ */
+export function shouldPollOrder(
+  order: { id: string; updatedAt: Date },
+  nowMs: number = Date.now(),
+): boolean {
+  if (!isOrderStagnant(order.updatedAt, nowMs)) return true;
+  const last = lastPolledAtMs.get(order.id);
+  if (last !== undefined && nowMs - last < STAGNANT_POLL_INTERVAL_MS) {
+    return false; // stagnant + recently polled — back off
+  }
+  rememberPolled(order.id, nowMs);
+  return true;
+}
+
+/** Drop cadence tracking for an order that settled (terminal status). */
+export function forgetPolledOrder(orderId: string): void {
+  lastPolledAtMs.delete(orderId);
+}
+
+/** Test seam: reset all backoff state. */
+export function resetStagnantBackoff(): void {
+  lastPolledAtMs.clear();
+}
+
+function rememberPolled(orderId: string, nowMs: number): void {
+  lastPolledAtMs.set(orderId, nowMs);
+  // Bound the map: evict oldest-inserted entries when over capacity.
+  if (lastPolledAtMs.size > MAX_TRACKED_ORDERS) {
+    const overflow = lastPolledAtMs.size - MAX_TRACKED_ORDERS;
+    const keys = lastPolledAtMs.keys();
+    for (let i = 0; i < overflow; i++) {
+      const key = keys.next().value;
+      if (key === undefined) break;
+      lastPolledAtMs.delete(key);
+    }
+  }
 }
 
 /**
@@ -63,9 +120,14 @@ export async function pollSmmOrders(): Promise<void> {
 
   if (pendingOrders.length === 0) return;
 
+  // P2-9: stagnant backoff — orders upstream hasn't updated in > 60 min are
+  // re-polled every 10 min instead of every 30s tick (fresh orders unaffected).
+  const pollableOrders = pendingOrders.filter((o) => shouldPollOrder(o));
+  if (pollableOrders.length === 0) return;
+
   // Group by provider
-  const byProvider = new Map<SmmProviderName, typeof pendingOrders>();
-  for (const order of pendingOrders) {
+  const byProvider = new Map<SmmProviderName, typeof pollableOrders>();
+  for (const order of pollableOrders) {
     const provider = order.provider as SmmProviderName | null;
     if (!provider || !providers[provider]) continue;
     const list = byProvider.get(provider) ?? [];
@@ -124,7 +186,9 @@ async function reconcileSmmOrder(
   remains: string,
 ): Promise<void> {
   if (isTerminal(status)) {
-    // Stop polling on final states
+    // Stop polling on final states: drop the order's cadence tracking so the
+    // bounded map doesn't retain entries for settled orders.
+    forgetPolledOrder(order.id);
   }
 
   switch (status) {

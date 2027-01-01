@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db, schema, resolvePricing } from "@allotp/db";
-import { dispatchSmmOrder, orderCostMicroUsd } from "@allotp/providers";
+import { dispatchSmmOrder, orderCostMicroUsd, SmDispatchError } from "@allotp/providers";
 import { eq, desc, and } from "drizzle-orm";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { getOrCreateWallet } from "@/lib/wallet";
@@ -233,6 +233,11 @@ export async function POST(req: NextRequest) {
       chargedKobo: result.chargedKobo,
     });
   } catch (e) {
+    // P2-18: duplicate caught by the advisory-locked re-check inside the hold
+    // transaction (concurrent same-scope order) — clean 409, typed error.
+    if (e instanceof SmDispatchError && e.type === "duplicate_in_flight") {
+      return NextResponse.json({ error: "Duplicate order in progress" }, { status: 409 });
+    }
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.toLowerCase().includes("invalid link") || msg.toLowerCase().includes("link validation")) {
       return NextResponse.json({ error: msg }, { status: 400 });

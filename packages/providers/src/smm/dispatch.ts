@@ -67,6 +67,22 @@ export function buildDefaultSmmProviders(): Record<SmmProviderName, SmmProvider>
   };
 }
 
+export type SmDispatchErrorType = "duplicate_in_flight";
+
+/**
+ * Typed dispatch-level error — distinct from upstream provider errors
+ * (SmProviderError). API routes switch on `type`, never on message text.
+ */
+export class SmDispatchError extends Error {
+  constructor(
+    public readonly type: SmDispatchErrorType,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SmDispatchError";
+  }
+}
+
 /**
  * Read the set of SMM providers disabled via Overwatch (provider_settings).
  * Fail-open: if the table is unreachable, treat all as enabled.
@@ -105,6 +121,9 @@ export async function dispatchSmmOrder(
   }
 
   // --- Reject overlapping orders (same normalized URL + metric, active) ---
+  // Fast-path check ONLY — this is check-then-act and two concurrent orders
+  // can both pass it (P2-18). The authoritative re-run happens inside the
+  // hold transaction below, under a pg_advisory_xact_lock.
   const overlapping = await db
     .select({ id: schema.smmOrders.id })
     .from(schema.smmOrders)
@@ -148,6 +167,37 @@ export async function dispatchSmmOrder(
 
   // --- Create order + place hold in a single transaction with row lock ---
   const { orderId } = await db.transaction(async (tx) => {
+    // P2-18: serialize the duplicate check for this dispatch scope. The lock
+    // key covers EXACTLY the overlap-check scope (metric + normalized link —
+    // the check is global, not per-user, so locking per user would leave a
+    // cross-user race). hashtext collisions only cause brief extra
+    // serialization. Lock order is consistent everywhere: advisory lock
+    // FIRST, then the wallet row lock (FOR UPDATE) — no deadlock possible.
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`${params.metric}|${normalized.normalized}`}))`,
+    );
+
+    // Re-run the in-flight overlap check UNDER the advisory lock (P2-18):
+    // any concurrent duplicate that got here first has committed by now.
+    const inFlightDuplicate = await tx
+      .select({ id: schema.smmOrders.id })
+      .from(schema.smmOrders)
+      .where(
+        and(
+          eq(schema.smmOrders.linkNormalized, normalized.normalized),
+          eq(schema.smmOrders.metric, params.metric),
+          sql`${schema.smmOrders.status} NOT IN ('completed', 'partial', 'canceled', 'refunded', 'released')`,
+        ),
+      )
+      .limit(1);
+
+    if (inFlightDuplicate.length > 0) {
+      throw new SmDispatchError(
+        "duplicate_in_flight",
+        "An active order already exists for this link + metric (overlapping orders are non-refundable)",
+      );
+    }
+
     const [wallet] = await tx
       .select()
       .from(schema.wallets)

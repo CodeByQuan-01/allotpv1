@@ -60,29 +60,33 @@ export abstract class SmPanelClient implements SmmProvider {
       ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
     });
 
+    // P2-7: keep the abort timer armed until the body is FULLY read. The old
+    // code cleared it once headers arrived, so a panel that sends headers then
+    // stalls hung the caller (and pinned a worker tick) forever.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SMM_TIMEOUT_MS);
     let response: Response;
+    let text: string;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), SMM_TIMEOUT_MS);
-      try {
-        response = await fetch(this.baseUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: form.toString(),
-          signal: controller.signal,
-          // STRICT TLS verification (Node fetch default) — do NOT disable.
-        });
-      } finally {
-        clearTimeout(timer);
-      }
+      response = await fetch(this.baseUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+        signal: controller.signal,
+        // STRICT TLS verification (Node fetch default) — do NOT disable.
+      });
+      text = await response.text();
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         throw new SmProviderError("timeout", `${this.name} request timed out`, undefined, this.name);
       }
       throw new SmProviderError("network_error", `${this.name} network error: ${String(error)}`, undefined, this.name);
+    } finally {
+      clearTimeout(timer);
     }
 
-    const text = await response.text();
+    // Parsing + error classification happen OUTSIDE the guarded scope so typed
+    // SmProviderErrors thrown below are never re-wrapped as network errors.
     let data: unknown;
     try {
       data = JSON.parse(text);
