@@ -5,6 +5,7 @@ import {
   SmsPoolProvider,
   type OtpProviderName,
 } from "@allotp/providers";
+import { recordHeartbeat, pingHeartbeatUrls } from "./heartbeat";
 
 /**
  * Poll-balances worker.
@@ -55,26 +56,58 @@ async function pollProvider(name: OtpProviderName, getBalance: () => Promise<{ c
     console.log(`[poll-balances] ${name}: $${(result.balanceMinor / 100).toFixed(2)}`);
   } catch (error) {
     console.error(`[poll-balances] ${name} failed:`, error);
-    // Do NOT update fetchedAt on failure — stale detection still works
+    // Do NOT update fetchedAt on failure — stale detection still works.
+    // Re-throw so pollAllBalances can surface the failure to the heartbeat;
+    // Promise.allSettled keeps the other providers isolated regardless.
+    throw error;
   }
 }
 
 /**
  * Poll all OTP provider balances. Runs every 10 minutes.
+ *
+ * Every provider is polled to completion (allSettled isolation is preserved),
+ * but if ANY provider failed this tick the first failure is re-thrown so the
+ * worker heartbeat records lastStatus='error' instead of silently reporting
+ * ok. Per-provider errors are still logged individually above.
  */
 export async function pollAllBalances(): Promise<void> {
-  await Promise.allSettled(PROVIDERS.map((p) => pollProvider(p.name, p.getBalance)));
+  const results = await Promise.allSettled(
+    PROVIDERS.map((p) => pollProvider(p.name, p.getBalance)),
+  );
+  const failed = results.find(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  if (failed) {
+    throw failed.reason instanceof Error
+      ? failed.reason
+      : new Error(String(failed.reason));
+  }
 }
 
-export function startPollBalancesWorker(): void {
+/**
+ * Start the balances worker. Returns a stop handle (clears the interval) for
+ * graceful shutdown. The heartbeat is recorded after every run settles —
+ * 10-minute ticks write ~1 DB write each (well under the throttle floor).
+ */
+export function startPollBalancesWorker(): () => void {
   console.log("[poll-balances] Worker started (every 10 minutes)");
 
   // Run immediately, then every 10 minutes
-  const run = () => {
-    pollAllBalances().catch((err) =>
-      console.error("[poll-balances] Run error:", err),
-    );
+  const run = async () => {
+    let ok = true;
+    let error: unknown;
+    try {
+      await pollAllBalances();
+    } catch (err) {
+      ok = false;
+      error = err;
+      console.error("[poll-balances] Run error:", err);
+    }
+    await recordHeartbeat("poll-balances", { ok, error });
+    pingHeartbeatUrls("poll-balances", ok);
   };
-  run();
-  setInterval(run, 10 * 60 * 1000);
+  void run();
+  const timer = setInterval(() => void run(), 10 * 60 * 1000);
+  return () => clearInterval(timer);
 }

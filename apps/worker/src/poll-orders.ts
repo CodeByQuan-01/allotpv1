@@ -6,6 +6,7 @@ import {
   TigerSmsProvider,
   type OrderStatus,
 } from "@allotp/providers";
+import { recordHeartbeat, pingHeartbeatUrls } from "./heartbeat";
 
 /**
  * Poll-orders worker.
@@ -309,8 +310,12 @@ export async function sweepStuckPendingOrders(): Promise<void> {
 /**
  * Run all pollers. Schedule every few seconds for Tiger/HeroSMS,
  * SMSPool batch polling can be slightly less frequent.
+ *
+ * Returns a stop handle (clears the intervals) for graceful shutdown. The
+ * heartbeat is recorded after every run settles — 5s ticks are throttled to
+ * ~1 DB write / 30s by recordHeartbeat (status flips write immediately).
  */
-export function startPollOrdersWorker(): void {
+export function startPollOrdersWorker(): () => void {
   console.log("[poll-orders] Worker started");
 
   // P1-4: in-flight guard. Per-order upstream calls carry a 10s timeout each;
@@ -321,22 +326,38 @@ export function startPollOrdersWorker(): void {
   const runAll = async () => {
     if (inFlight) return;
     inFlight = true;
+    let ok = true;
+    let error: unknown;
     try {
-      await Promise.allSettled([
+      // Promise.allSettled never rejects: the run is ok only when ALL
+      // pollers fulfilled. A rejected poller is an error heartbeat.
+      const results = await Promise.allSettled([
         pollSmspoolBatch(),
         pollHeroSms(),
         pollTigerSms(),
       ]);
-    } catch (error) {
-      console.error("[poll-orders] Run error:", error);
+      const failed = results.find(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+      if (failed) {
+        ok = false;
+        error = failed.reason;
+        console.error("[poll-orders] Run error:", failed.reason);
+      }
+    } catch (err) {
+      ok = false;
+      error = err;
+      console.error("[poll-orders] Run error:", err);
     } finally {
       inFlight = false;
     }
+    await recordHeartbeat("poll-orders", { ok, error });
+    pingHeartbeatUrls("poll-orders", ok);
   };
 
   // Run immediately, then every 5 seconds
   void runAll();
-  setInterval(() => void runAll(), 5 * 1000);
+  const pollTimer = setInterval(() => void runAll(), 5 * 1000);
 
   // P1-8: stuck-pending sweeper — every 60s (separate cadence; the 5s poll
   // ticks handle live orders, this handles the abandoned ones).
@@ -351,5 +372,10 @@ export function startPollOrdersWorker(): void {
       });
   };
   void sweep();
-  setInterval(sweep, 60 * 1000);
+  const sweepTimer = setInterval(sweep, 60 * 1000);
+
+  return () => {
+    clearInterval(pollTimer);
+    clearInterval(sweepTimer);
+  };
 }

@@ -1,5 +1,5 @@
 import { db, schema, appendLedgerEntry } from "@allotp/db";
-import { eq, and, inArray, sql, asc } from "drizzle-orm";
+import { eq, and, inArray, sql, asc, lt } from "drizzle-orm";
 import {
   JapProvider,
   MoreThanPanelProvider,
@@ -9,6 +9,7 @@ import {
   type SmmProvider,
   type SmmProviderName,
 } from "@allotp/providers";
+import { recordHeartbeat, pingHeartbeatUrls } from "./heartbeat";
 
 /**
  * poll-smorders worker — SMM order status polling.
@@ -347,12 +348,16 @@ async function partialRefundSmmOrder(
   );
 }
 
-/** Canceled: full refund (release hold). */
+/**
+ * Canceled: full refund (release hold). Returns whether the race lock
+ * actually granted the refund (P2-5 pattern — callers must not claim a
+ * refund the transaction backed off on).
+ */
 async function fullRefundSmmOrder(
   order: typeof schema.smmOrders.$inferSelect,
   reasonCode: string,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<boolean> {
+  const refunded = await db.transaction(async (tx) => {
     const updated = await tx
       .update(schema.smmOrders)
       .set({
@@ -369,14 +374,14 @@ async function fullRefundSmmOrder(
       )
       .returning();
 
-    if (updated.length === 0) return; // race lock
+    if (updated.length === 0) return false; // race lock
 
     const [wallet] = await tx
       .select()
       .from(schema.wallets)
       .where(eq(schema.wallets.userId, order.userId))
       .for("update");
-    if (!wallet) return;
+    if (!wallet) return false;
 
     // Typed-JS math via .set() (raw sql`${bigintValue}` → PG 42725). Wallet
     // is row-locked FOR UPDATE.
@@ -400,32 +405,120 @@ async function fullRefundSmmOrder(
       referenceId: order.id,
       referenceType: "smm_order",
     });
+
+    return true;
   });
 
-  console.log(`[poll-smorders] Order ${order.id} canceled (full refund ${reasonCode})`);
+  if (refunded) {
+    console.log(
+      `[poll-smorders] Order ${order.id} canceled (full refund ${reasonCode})`,
+    );
+  }
+  return refunded;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function startPollSmmOrdersWorker(): void {
+/**
+ * P1-8 case (b): TTL sweeper for SMM orders stuck without a provider.
+ *
+ * Orders whose dispatch died BEFORE provider assignment (provider IS NULL)
+ * can never be matched by pollSmmOrders — the batch poll groups by provider
+ * and skips provider-less rows, and no webhook will ever fire for an order
+ * the panel never received. Without this sweeper they hold `held_kobo`
+ * forever. Anything still pending/in_progress/processing 30 min after
+ * creation with no provider is refunded in full through the same
+ * race-locked fullRefundSmmOrder path.
+ *
+ * needs_reconcile orders are deliberately EXCLUDED — those await manual
+ * Overwatch resolution, not an automated refund.
+ */
+const STUCK_SMM_MINUTES = 30;
+
+export async function sweepStuckSmmOrders(): Promise<void> {
+  const cutoff = new Date(Date.now() - STUCK_SMM_MINUTES * 60 * 1000);
+  const stuck = await db
+    .select()
+    .from(schema.smmOrders)
+    .where(
+      and(
+        sql`${schema.smmOrders.status} IN ('pending', 'in_progress', 'processing')`,
+        sql`${schema.smmOrders.provider} IS NULL`,
+        sql`${schema.smmOrders.needsReconcile} = FALSE`,
+        lt(schema.smmOrders.createdAt, cutoff),
+      ),
+    )
+    .orderBy(asc(schema.smmOrders.createdAt))
+    .limit(50);
+
+  for (const order of stuck) {
+    try {
+      // provider_error is in the ledger reason-code list (schema.ts) and is
+      // the same code poll-orders' stuck-pending sweeper uses for the
+      // dispatch-died case — no new codes invented.
+      const refunded = await fullRefundSmmOrder(order, "provider_error");
+      if (refunded) {
+        console.log(
+          `[poll-smorders] Swept stuck SMM order ${order.id} (no provider, >${STUCK_SMM_MINUTES}m, auto-refunded)`,
+        );
+      }
+    } catch (error) {
+      console.error(`[poll-smorders] SMM sweep failed for ${order.id}:`, error);
+    }
+  }
+}
+
+/**
+ * Start the SMM orders worker. Returns a stop handle (clears the intervals)
+ * for graceful shutdown. The heartbeat is recorded after every run settles —
+ * 30s ticks are throttled to ~1 DB write / 30s by recordHeartbeat (status
+ * flips write immediately).
+ */
+export function startPollSmmOrdersWorker(): () => void {
   console.log("[poll-smorders] Worker started");
   // P1-4: in-flight guard — with batched upstream calls + 1s spacing, a slow
   // tick must not stack overlapping runs (duplicate upstream traffic,
   // pile-up on the same wallet rows).
   let inFlight = false;
-  const run = () => {
+  const run = async () => {
     if (inFlight) return;
     inFlight = true;
-    pollSmmOrders()
-      .catch((err) => {
-        console.error("[poll-smorders] Run error:", err);
-      })
+    let ok = true;
+    let error: unknown;
+    try {
+      await pollSmmOrders();
+    } catch (err) {
+      ok = false;
+      error = err;
+      console.error("[poll-smorders] Run error:", err);
+    } finally {
+      inFlight = false;
+    }
+    await recordHeartbeat("poll-smorders", { ok, error });
+    pingHeartbeatUrls("poll-smorders", ok);
+  };
+  void run();
+  const pollTimer = setInterval(() => void run(), 30 * 1000);
+
+  // P1-8 case (b): stuck-no-provider sweeper — every 60s (separate cadence;
+  // the 30s poll ticks handle live orders, this handles the orphaned ones).
+  let sweeping = false;
+  const sweep = () => {
+    if (sweeping) return;
+    sweeping = true;
+    sweepStuckSmmOrders()
+      .catch((err) => console.error("[poll-smorders] SMM sweep error:", err))
       .finally(() => {
-        inFlight = false;
+        sweeping = false;
       });
   };
-  run();
-  setInterval(run, 30 * 1000);
+  void sweep();
+  const sweepTimer = setInterval(sweep, 60 * 1000);
+
+  return () => {
+    clearInterval(pollTimer);
+    clearInterval(sweepTimer);
+  };
 }

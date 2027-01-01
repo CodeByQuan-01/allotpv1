@@ -1,5 +1,6 @@
 import { db, schema } from "@allotp/db";
 import { eq, and, lt } from "drizzle-orm";
+import { recordHeartbeat, pingHeartbeatUrls } from "./heartbeat";
 
 /**
  * Reconcile deposits worker.
@@ -45,26 +46,36 @@ export async function reconcileDeposits(): Promise<void> {
 }
 
 /**
- * Start the reconcile-deposits worker.
- * Runs every 5 minutes.
+ * Start the reconcile-deposits worker. Runs every 5 minutes.
+ *
+ * Returns a stop handle (clears the interval) for graceful shutdown. The
+ * heartbeat is recorded after every run settles — 5-minute ticks write ~1 DB
+ * write each (well under the throttle floor).
  */
-export function startReconcileDepositsWorker(): void {
+export function startReconcileDepositsWorker(): () => void {
   console.log("[Reconcile Deposits] Worker started (every 5 minutes)");
 
   // P1-4 pattern: in-flight guard — a slow run (e.g. DB contention) skips the
   // next tick instead of stacking overlapping reconciliations.
   let inFlight = false;
-  const run = () => {
+  const run = async () => {
     if (inFlight) return;
     inFlight = true;
-    reconcileDeposits()
-      .catch((error) => {
-        console.error("[Reconcile Deposits] Run error:", error);
-      })
-      .finally(() => {
-        inFlight = false;
-      });
+    let ok = true;
+    let error: unknown;
+    try {
+      await reconcileDeposits();
+    } catch (err) {
+      ok = false;
+      error = err;
+      console.error("[Reconcile Deposits] Run error:", err);
+    } finally {
+      inFlight = false;
+    }
+    await recordHeartbeat("reconcile-deposits", { ok, error });
+    pingHeartbeatUrls("reconcile-deposits", ok);
   };
-  run();
-  setInterval(run, 5 * 60 * 1000);
+  void run();
+  const timer = setInterval(() => void run(), 5 * 60 * 1000);
+  return () => clearInterval(timer);
 }

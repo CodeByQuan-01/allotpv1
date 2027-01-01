@@ -305,3 +305,24 @@ cancel/SMS/worker path can never double-credit).
 - **Extend button:** enable from `canExtend` only.
 - **202/`pendingReconcile` responses:** show "Confirming with provider…" and
   keep polling detail — do NOT show success or failure.
+## 12. Data retention (30-day PII TTL)
+
+The worker's `retention-purge` loop (runs at startup, then every 24h) enforces
+the documented 30-day PII retention window:
+
+- **`rental_messages` — DELETED at 30 days.** Message rows (`raw_sms` +
+  extracted `otp_code`) are PII with no audit value once the OTP is spent.
+  This is a deliberate, documented override of the table's append-only
+  convention — the convention protects ledger/audit integrity, not transient
+  OTP carrier data.
+- **`rentals.phone_number` — NULLed at 30 days.** The row itself (including
+  all financial/pricing snapshot columns) is kept; only the phone-number PII
+  is purged. `upstream_order_id` (the SMSPool rental code) is retained, so
+  support can still correlate with the provider if ever needed.
+- **`orders` (same job, same TTL):** `phone_number`/`otp_code` are NULLed at
+  30 days for terminal orders only (`received`/`captured`/`released`/
+  `refunded`/`expired`/`cancelled`) — in-flight (`pending`/`canceling`) and
+  `needs_reconcile` orders are never touched, since support may need them.
+
+All three statements are idempotent and re-runnable. Heartbeat loop name:
+`retention-purge` (visible in `GET /api/overwatch/health`).

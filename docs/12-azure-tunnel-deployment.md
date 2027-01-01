@@ -340,6 +340,32 @@ and webhook testing only, never production.
 - **Ledger integrity:** the append-only ledger + `reconcile-deposits` already
   guard money; the alerting above is what makes you *notice* when a guard trips.
 
+### Monitoring (Uptime Kuma / healthchecks) — repo-side wiring DONE
+
+The worker now reports liveness two ways (migration 0015, `worker_heartbeats`):
+
+1. **Internal, per-loop:** every loop UPSERTs a `worker_heartbeats` row after
+   its runs (write-throttled to ~1 write/30s per loop; status flips write
+   immediately). `GET /api/overwatch/health` reads it and flags any loop whose
+   last heartbeat is older than its cadence threshold — this is the internal
+   view, **Overwatch-gated** (monitors can't use it: it requires a session).
+2. **External, dead-man switches:** set `HEARTBEAT_PINGS` (Doppler / Dokploy /
+   compose env) to comma-separated `"loop=push-url"` pairs. The worker fires
+   plain GETs to them on healthy runs only (fire-and-forget, 5s timeout,
+   throttled ~30s/loop — a failed ping is logged, never affects the worker).
+   **The monitor alerts on the ABSENCE of pings** (healthchecks.io / Uptime
+   Kuma push-monitor semantics), so a silently-dead or persistently-erroring
+   loop pages you. Loops: `poll-orders`, `poll-smorders`, `poll-rentals`,
+   `poll-balances`, `reconcile-deposits`, `retention-purge`. Unset = no
+   external pings (internal view still works).
+
+**When you provision the VPS:** deploy **Uptime Kuma** as a Dokploy service
+(same path as §5b — it's a single Docker container), create one **push-type
+monitor per loop** above (suggested "heartbeat interval" grace: ~2× the loop's
+staleness threshold in `app/api/overwatch/health/route.ts`), and paste the
+resulting push URLs into `HEARTBEAT_PINGS` in Doppler / the compose env.
+healthchecks.io works identically if you'd rather not host a monitor.
+
 ---
 
 ## 7. Current-state checklist (what exists today)

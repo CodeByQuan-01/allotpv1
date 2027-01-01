@@ -5,6 +5,7 @@ import {
   rentalReminderDue,
 } from "@allotp/providers";
 import * as Sentry from "@sentry/node";
+import { recordHeartbeat, pingHeartbeatUrls } from "./heartbeat";
 import {
   rentalProvider,
   finalizeRentalPurchase,
@@ -317,15 +318,30 @@ async function pollActiveRentalMessages(): Promise<void> {
 
 // ---------------------------------------------------------------------------
 
-export function startPollRentalsWorker(): void {
+/**
+ * Start the rentals worker. Returns a stop handle (clears the interval) for
+ * graceful shutdown. The heartbeat is recorded after every run settles —
+ * 10s ticks are throttled to ~1 DB write / 30s by recordHeartbeat (status
+ * flips write immediately).
+ */
+export function startPollRentalsWorker(): () => void {
   console.log("[poll-rentals] Worker started");
   // Run every 10 seconds (> RENTAL_MESSAGES_MIN_INTERVAL_MS = 3s, so the
   // adapter's per-rental cache never serves stale-by-design data).
-  const run = () => {
-    pollRentals().catch((err) => {
+  const run = async () => {
+    let ok = true;
+    let error: unknown;
+    try {
+      await pollRentals();
+    } catch (err) {
+      ok = false;
+      error = err;
       console.error("[poll-rentals] Run error:", err);
-    });
+    }
+    await recordHeartbeat("poll-rentals", { ok, error });
+    pingHeartbeatUrls("poll-rentals", ok);
   };
-  run();
-  setInterval(run, 10 * 1000);
+  void run();
+  const timer = setInterval(() => void run(), 10 * 1000);
+  return () => clearInterval(timer);
 }
