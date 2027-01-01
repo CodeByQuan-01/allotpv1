@@ -17,7 +17,13 @@ const DATABASE_URL = process.env.DATABASE_URL;
 
 // SAFETY: fixtures must never land in the shared dev database (`allotp`).
 if (DATABASE_URL) {
-  const dbName = DATABASE_URL.split("/").pop() ?? "";
+  // P2-11: parse the database from the URL pathname (query/fragment bypass-safe).
+  let dbName = "";
+  try {
+    dbName = new URL(DATABASE_URL).pathname.replace(/^\//, "");
+  } catch {
+    dbName = DATABASE_URL.split("/").pop() ?? "";
+  }
   if (!/test/i.test(dbName)) {
     throw new Error(
       `Refusing to run release-hold tests against database "${dbName}". ` +

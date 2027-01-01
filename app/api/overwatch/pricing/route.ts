@@ -21,10 +21,11 @@ import { requireOverwatch } from "@/lib/overwatch";
  * snapshot pricing at creation; existing orders are never repriced.
  */
 
-/** Non-negative integer string (kobo amounts, bigint mode). */
-const NON_NEG_INT = /^(0|[1-9][0-9]*)$/;
+/** Non-negative integer string (kobo amounts, bigint mode).
+ *  15-digit cap (P2-4): unbounded digit strings overflow int8 (PG 22003). */
+const NON_NEG_INT = /^(0|[1-9][0-9]{0,14})$/;
 /** Positive integer string (rounding step divides — must be ≥ 1). */
-const POS_INT = /^[1-9][0-9]*$/;
+const POS_INT = /^[1-9][0-9]{0,14}$/;
 
 function ruleToJson(t: typeof schema.pricingRules.$inferSelect) {
   return {

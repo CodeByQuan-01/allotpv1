@@ -37,7 +37,13 @@ import {
  */
 const TEST_DATABASE_URL = "postgres://allotp:allotp@localhost:5433/allotp_test";
 const waterfallDatabaseUrl = process.env.DATABASE_URL ?? TEST_DATABASE_URL;
-const waterfallDbName = waterfallDatabaseUrl.split("/").pop() ?? "";
+// P2-11: parse the database from the URL pathname (query/fragment bypass-safe).
+let waterfallDbName = "";
+try {
+  waterfallDbName = new URL(waterfallDatabaseUrl).pathname.replace(/^\//, "");
+} catch {
+  waterfallDbName = waterfallDatabaseUrl.split("/").pop() ?? "";
+}
 if (!/test/i.test(waterfallDbName)) {
   throw new Error(
     `Refusing to run waterfall tests against database "${waterfallDbName}" ` +

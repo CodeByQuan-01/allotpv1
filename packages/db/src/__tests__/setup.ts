@@ -14,7 +14,15 @@ const DEFAULT_TEST_DATABASE_URL =
 
 function assertTestDatabase(connectionString: string): void {
   // Reject the shared dev DB and anything that is not clearly a test database.
-  const db = connectionString.split("/").pop() ?? "";
+  // P2-11 (mistake-hunt): parse the database from the URL PATHNAME — a naive
+  // split("/") let query/fragment bypasses through (`…/allotp?x=test` passed
+  // the /test/ check while pg connected to `allotp`).
+  let db = "";
+  try {
+    db = new URL(connectionString).pathname.replace(/^\//, "");
+  } catch {
+    db = connectionString.split("/").pop() ?? "";
+  }
   if (db === "allotp" || db === "postgres" || db === "template1") {
     throw new Error(
       `Refusing to run destructive tests against database "${db}". ` +

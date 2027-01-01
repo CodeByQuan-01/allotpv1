@@ -28,5 +28,8 @@ RUN cd apps/worker && pnpm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+# P2-12 (mistake-hunt): run unprivileged, same pattern as the web image.
+RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /app/apps/worker/dist/main.js ./main.js
+USER app
 CMD ["node", "main.js"]

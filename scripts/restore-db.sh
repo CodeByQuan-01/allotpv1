@@ -127,13 +127,27 @@ fi
 
 mask_url() { printf '%s' "$1" | sed -E 's#^([a-zA-Z][a-zA-Z0-9+.-]*)://[^/@]*@#\1://***@#'; }
 
-# rclone gets explicit S3 flags (no pre-configured remote needed on the VPS)
-RCLONE_FLAGS=(
-  --s3-provider Cloudflare
-  --s3-access-key-id "$R2_ACCESS_KEY_ID"
-  --s3-secret-access-key "$R2_SECRET_ACCESS_KEY"
-  --s3-endpoint "$R2_ENDPOINT"
-)
+# P2-7 (mistake-hunt): rclone does NOT materialize a remote from --s3-*
+# flags — `s3:bucket` resolves against a config section named "s3", and
+# without one every call dies with "didn't find section in config file".
+# Write a throwaway [s3] section (umask 077; the cleanup trap removes it —
+# list_backup_keys runs BEFORE $WORKDIR exists, hence its own temp dir)
+# and point RCLONE_CONFIG at it.
+RCLONE_CONF_DIR=""
+if [ "$S3_CLIENT" = "rclone" ]; then
+  RCLONE_CONF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/allotp-restore-conf.XXXXXXXXXX")"
+  RCLONE_CONF="$RCLONE_CONF_DIR/rclone.conf"
+  cat > "$RCLONE_CONF" <<EOF
+[s3]
+type = s3
+provider = Cloudflare
+access_key_id = $R2_ACCESS_KEY_ID
+secret_access_key = $R2_SECRET_ACCESS_KEY
+endpoint = $R2_ENDPOINT
+EOF
+  chmod 600 "$RCLONE_CONF"
+  export RCLONE_CONFIG="$RCLONE_CONF"
+fi
 
 list_backup_keys() {
   if [ "$S3_CLIENT" = "aws" ]; then
@@ -143,7 +157,8 @@ list_backup_keys() {
       aws s3 ls "s3://$R2_BUCKET/$BACKUP_KEY_PREFIX/" \
         --endpoint-url "$R2_ENDPOINT" 2>/dev/null | awk '{print $NF}'
   else
-    rclone lsf "s3://$R2_BUCKET/$BACKUP_KEY_PREFIX/" "${RCLONE_FLAGS[@]}" 2>/dev/null \
+    # P2-7: remote syntax is `s3:bucket` (one colon) — `s3://` was wrong.
+    rclone lsf "s3:$R2_BUCKET/$BACKUP_KEY_PREFIX/" 2>/dev/null \
       | sed "s#^#${BACKUP_KEY_PREFIX}/#"
   fi
 }
@@ -178,7 +193,7 @@ fi
 
 # --- temp workspace (removed on ANY exit) ---------------------------------------
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/allotp-restore.XXXXXXXXXX")"
-cleanup() { rm -rf "$WORKDIR"; }
+cleanup() { rm -rf "$WORKDIR" ${RCLONE_CONF_DIR:+"$RCLONE_CONF_DIR"}; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -193,7 +208,7 @@ if [ "$S3_CLIENT" = "aws" ]; then
       --endpoint-url "$R2_ENDPOINT" --only-show-errors \
     || die "download failed — check object name / R2 token permissions"
 else
-  rclone copyto "s3:$R2_BUCKET/$OBJECT" "$ENC" "${RCLONE_FLAGS[@]}" --quiet \
+  rclone copyto "s3:$R2_BUCKET/$OBJECT" "$ENC" --quiet \
     || die "download failed — check object name / R2 token permissions"
 fi
 [ -s "$ENC" ] || die "downloaded object is empty — aborting"

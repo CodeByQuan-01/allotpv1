@@ -125,7 +125,9 @@ async function processPayload(body: Record<string, unknown>): Promise<void> {
       and(
         eq(schema.orders.upstreamOrderId, orderId),
         eq(schema.orders.upstreamProvider, "tigersms"),
-        eq(schema.orders.status, "pending"),
+        // P2-8: match the capture branch's race window — a provider-side
+        // cancel/refund for a 'canceling' order must also release the hold.
+        sql`${schema.orders.status} IN ('pending', 'canceling')`,
       ),
     )
     .limit(1);

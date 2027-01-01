@@ -196,13 +196,24 @@ log "gpg encrypt OK ($GPG_MODE): $(wc -c < "$ENC" | tr -d ' ') bytes → $ARTIFA
 
 # --- 4. deliver ----------------------------------------------------------------
 if [ "$MODE" = "upload" ]; then
-  # rclone gets explicit S3 flags (no pre-configured remote needed on the VPS)
-  RCLONE_FLAGS=(
-    --s3-provider Cloudflare
-    --s3-access-key-id "$R2_ACCESS_KEY_ID"
-    --s3-secret-access-key "$R2_SECRET_ACCESS_KEY"
-    --s3-endpoint "$R2_ENDPOINT"
-  )
+  # P2-7 (mistake-hunt): rclone does NOT materialize a remote from --s3-*
+  # flags — `s3:bucket` resolves against a config section named "s3", and
+  # without one every call dies with "didn't find section in config file".
+  # Write a throwaway [s3] section into the mktemp workdir (umask 077; the
+  # exit trap removes it) and point RCLONE_CONFIG at it.
+  if [ "$S3_CLIENT" = "rclone" ]; then
+    RCLONE_CONF="$WORKDIR/rclone.conf"
+    cat > "$RCLONE_CONF" <<EOF
+[s3]
+type = s3
+provider = Cloudflare
+access_key_id = $R2_ACCESS_KEY_ID
+secret_access_key = $R2_SECRET_ACCESS_KEY
+endpoint = $R2_ENDPOINT
+EOF
+    chmod 600 "$RCLONE_CONF"
+    export RCLONE_CONFIG="$RCLONE_CONF"
+  fi
   if [ "$S3_CLIENT" = "aws" ]; then
     AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
     AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
@@ -211,7 +222,7 @@ if [ "$MODE" = "upload" ]; then
         --endpoint-url "$R2_ENDPOINT" --only-show-errors \
       || die "aws s3 cp upload failed"
   else
-    rclone copyto "$ENC" "s3:$R2_BUCKET/$KEY" "${RCLONE_FLAGS[@]}" --quiet \
+    rclone copyto "$ENC" "s3:$R2_BUCKET/$KEY" --quiet \
       || die "rclone upload failed"
   fi
   log "uploaded: s3://$R2_BUCKET/$KEY"
@@ -226,7 +237,7 @@ if [ "$MODE" = "upload" ]; then
           --endpoint-url "$R2_ENDPOINT" 2>/dev/null | awk '{print $NF}'
     else
       # rclone lsf prints names relative to the directory — re-attach the prefix
-      rclone lsf "s3:$R2_BUCKET/$BACKUP_KEY_PREFIX/" "${RCLONE_FLAGS[@]}" 2>/dev/null \
+      rclone lsf "s3:$R2_BUCKET/$BACKUP_KEY_PREFIX/" 2>/dev/null \
         | sed "s#^#${BACKUP_KEY_PREFIX}/#"
     fi
   }
@@ -256,7 +267,7 @@ if [ "$MODE" = "upload" ]; then
             aws s3 rm "s3://$R2_BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --only-show-errors \
             || log "WARN: failed to delete $key"
         else
-          rclone deletefile "s3:$R2_BUCKET/$key" "${RCLONE_FLAGS[@]}" --quiet \
+          rclone deletefile "s3:$R2_BUCKET/$key" --quiet \
             || log "WARN: failed to delete $key"
         fi
         log "pruned: $key (older than ${BACKUP_RETENTION_DAYS}d)"

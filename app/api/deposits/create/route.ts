@@ -63,10 +63,13 @@ export async function POST(req: NextRequest) {
   // throw RangeError → uncaught 500 with an empty body). Accept digits-only
   // kobo strings or safe integers; anything else is a clean 400.
   const rawAmount = body.amountKobo;
+  // P2-4 (mistake-hunt): cap digit length — a 20+ digit string passes an
+  // unbounded /^\d+$/ but overflows the int8 column (PG 22003 → 500) and
+  // burns CPU in BigInt conversion. 15 digits ≪ int8 max (9.2e18).
   const amountValid =
     rawAmount !== undefined &&
     (typeof rawAmount === "string"
-      ? /^\d+$/.test(rawAmount)
+      ? /^\d{1,15}$/.test(rawAmount)
       : typeof rawAmount === "number" && Number.isSafeInteger(rawAmount) && rawAmount >= 0);
   if (!amountValid) {
     return NextResponse.json(

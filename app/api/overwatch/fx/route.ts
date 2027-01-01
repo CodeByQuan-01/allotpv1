@@ -26,8 +26,9 @@ const FX_ROW_ID = "usd_ngn";
 const MICRO_NGN_PER_NAIRA = 1_000_000n; // ₦1 = 10^6 micro-ngn
 const KOBO_SCALE = 10_000_000_000n; // 1 kobo = 10^10
 
-/** P2-6: BigInt("abc")/BigInt("1.5") throw uncaught SyntaxError → 500. */
-const NON_NEG_INT = /^(0|[1-9][0-9]*)$/;
+/** P2-6: BigInt("abc")/BigInt("1.5") throw uncaught SyntaxError → 500.
+ *  P2-4: 15-digit cap — unbounded digit strings overflow int8 (22003). */
+const NON_NEG_INT = /^(0|[1-9][0-9]{0,14})$/;
 
 /** Compute effective FX from base + spread, or manual override. */
 function effectiveFx(

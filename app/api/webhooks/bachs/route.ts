@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import * as Sentry from "@sentry/nextjs";
 import {
   verifyBachsSignature,
   parseBachsWebhookEvent,
@@ -7,6 +8,17 @@ import {
 } from "@allotp/providers";
 import { db, schema, appendLedgerEntry } from "@allotp/db";
 import { eq, and, sql } from "drizzle-orm";
+
+/**
+ * Parse a decimal naira string ("2000.00") to integer kobo — string math
+ * only, never floats (codebase money rule). Null when unparseable.
+ */
+function nairaStringToKobo(value: string): bigint | null {
+  const m = value.trim().match(/^(\d+)(?:\.(\d{1,2}))?$/);
+  if (!m) return null;
+  const koboPart = (m[2] ?? "").padEnd(2, "0");
+  return BigInt(m[1]) * 100n + BigInt(koboPart);
+}
 
 /**
  * Bachs webhook handler.
@@ -263,10 +275,17 @@ async function handleCollectionUnderpaid(
   paymentObject: Record<string, unknown>,
   eventId: string,
 ): Promise<void> {
-  // Credit exact received amount and notify user plainly
-  const receivedAmount = paymentObject.amount
-    ? BigInt(Math.round(parseFloat(paymentObject.amount as string) * 100))
-    : 0n;
+  // P2-3 (mistake-hunt): underpaid deposits are NOT auto-credited. The
+  // customer's partial payment needs manual reconciliation — auto-crediting
+  // the received amount risks a double credit if a collection.succeeded for
+  // the same deposit lands later. Alert loudly instead (the dead
+  // receivedAmount variable is gone; the raw value is logged for support).
+  const receivedRaw =
+    typeof paymentObject.amount === "string"
+      ? paymentObject.amount
+      : paymentObject.amount != null
+        ? String(paymentObject.amount)
+        : "unknown";
 
   const gatewayFeeKobo = readGatewayFeeKobo(paymentObject);
 
@@ -296,12 +315,17 @@ async function handleCollectionUnderpaid(
       return;
     }
 
-    // Note: Underpaid deposits should credit the exact received amount
-    // This is a simplified version - you may want to add more logic here
+    // P2-3: no automatic credit — see the note at the top of this handler.
+    // Manual reconciliation: credit `receivedRaw` (converted to kobo) or
+    // issue a refund via Overwatch once support confirms with Bachs.
   });
 
-  console.log(
-    `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} underpaid (received: ${receivedAmount})`,
+  console.error(
+    `[Bachs Webhook] Event ${eventId}: Deposit ${deposit.id} UNDERPAID (received: ${receivedRaw}) — needs manual reconciliation`,
+  );
+  Sentry.captureMessage(
+    `Deposit ${deposit.id} underpaid (received ${receivedRaw}) — manual reconciliation needed`,
+    "warning",
   );
 }
 
@@ -360,10 +384,30 @@ async function handleCheckoutCompleted(
   paymentObject: Record<string, unknown>,
   eventId: string,
 ): Promise<void> {
-  // Verify payment_status and match expected amount/currency
+  // P2-9 (mistake-hunt): the old comment claimed amount/currency
+  // verification that didn't exist. Checkout sessions are fixed-amount, so
+  // a mismatch is unexpected — warn + alert, but DO NOT block the credit:
+  // Bachs may report the amount inclusive of the customer-borne fee, and
+  // blocking would strand legitimate payments. Support reviews the alert.
   const paymentStatus = paymentObject.status as string;
 
   if (paymentStatus === "succeeded") {
+    const paidKobo =
+      typeof paymentObject.amount === "string"
+        ? nairaStringToKobo(paymentObject.amount)
+        : null;
+    const currencyOk =
+      !paymentObject.currency || paymentObject.currency === "NGN";
+    if (!currencyOk || (paidKobo !== null && paidKobo < deposit.amountKobo)) {
+      const detail = `paid=${paymentObject.amount ?? "?"} ${paymentObject.currency ?? "?"}, expected >= ${deposit.amountKobo} kobo NGN`;
+      console.error(
+        `[Bachs Webhook] Event ${eventId}: checkout.completed amount/currency mismatch for deposit ${deposit.id} (${detail}) — crediting base amount anyway; review manually`,
+      );
+      Sentry.captureMessage(
+        `checkout.completed mismatch on deposit ${deposit.id}: ${detail}`,
+        "warning",
+      );
+    }
     await handleCollectionSucceeded(deposit, paymentObject, eventId);
   } else {
     // Checkout completed but payment didn't succeed.

@@ -208,8 +208,10 @@ export async function refundOrderHold(opts: {
       .for("update");
 
     if (!wallet) {
-      console.error(`[refundOrderHold] No wallet for user ${opts.userId}`);
-      return false;
+      // P1-2: throw, never return — a resolved callback COMMITS in drizzle;
+      // returning here would mark the order refunded without releasing the
+      // hold or writing the ledger entry (money stuck in `held`).
+      throw new Error(`[refundOrderHold] No wallet for user ${opts.userId}`);
     }
 
     // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
@@ -286,8 +288,12 @@ export async function captureOrderHold(opts: {
       .for("update");
 
     if (!wallet) {
-      console.error(`[captureOrderHold] No wallet for user ${opts.userId}`);
-      return false;
+      // P1-2 (mistake-hunt): THROW, never return — drizzle commits whenever
+      // the callback RESOLVES, so returning here would commit the
+      // pending→received transition WITHOUT the capture (hold stranded,
+      // solvency counting revenue the ledger never recorded). Throw rolls
+      // the transaction back; the caller retries next tick.
+      throw new Error(`[captureOrderHold] No wallet for user ${opts.userId}`);
     }
 
     // Typed-JS math via .set() (PG 42725 lesson) — wallet row-locked above.
@@ -328,13 +334,21 @@ export async function verifyWalletInvariant(
 
   const [sum] = await db
     .select({
-      // P2-2: invariant matched to the ACTUAL entry convention. hold /
-      // release / refund entries are net-zero transfers (they move
-      // available↔held, not the total); only deposits (+) and captures (−)
-      // change available+held. The old formula compared against SUM(all
-      // entries) — false after any hold, a latent false-alarm machine.
+      // P2-2/P1-1: invariant matched to the ACTUAL entry convention.
+      // hold / release / smm+otp refund entries are net-zero transfers
+      // (available↔held moves). The total changes only via:
+      //   + deposits, adjustments, and RENTAL refunds (refundActiveRental
+      //     credits an already-captured rental → available += amount, a real
+      //     increase; distinguished by reference_type='rental')
+      //   − captures (held → revenue).
+      // The old formula compared against SUM(all entries) — false after any
+      // hold; a naive deposit−capture formula is false after any rental
+      // refund (proven against live data by the mistake-hunt review).
       ledgerSum: sql<bigint>`
-        COALESCE(SUM(amount_kobo) FILTER (WHERE type IN ('deposit', 'adjustment')), 0)
+        COALESCE(SUM(amount_kobo) FILTER (
+          WHERE type IN ('deposit', 'adjustment')
+             OR (type = 'refund' AND reference_type = 'rental')
+        ), 0)
         - COALESCE(SUM(amount_kobo) FILTER (WHERE type = 'capture'), 0)
       `,
     })

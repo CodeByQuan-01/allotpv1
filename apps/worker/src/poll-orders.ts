@@ -190,7 +190,7 @@ async function reconcileOrder(
  * Guaranteed auto-refund: release hold → refund to non-withdrawable wallet.
  * Race lock: never refund an order that is 'received' or 'captured'.
  */
-async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonCode: string): Promise<void> {
+async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonCode: string): Promise<boolean> {
   // P2-10: track whether the race lock actually granted the refund — the
   // success log used to fire even when the transaction backed off.
   const refunded = await db.transaction(async (tx) => {
@@ -224,8 +224,11 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
       .for("update");
 
     if (!wallet) {
-      console.error(`[poll-orders] No wallet for user ${order.userId}`);
-      return false;
+      // P1-2 (mistake-hunt): THROW, never return — drizzle COMMITS whenever
+      // the callback resolves, so returning here would mark the order
+      // refunded without releasing the hold or writing the ledger entry.
+      // Throw rolls back; the poller/sweeper retries next tick.
+      throw new Error(`[poll-orders] No wallet for user ${order.userId}`);
     }
 
     // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
@@ -257,6 +260,7 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
   if (refunded) {
     console.log(`[poll-orders] Order ${order.id} auto-refunded (${reasonCode})`);
   }
+  return refunded;
 }
 
 /**
@@ -288,10 +292,14 @@ export async function sweepStuckPendingOrders(): Promise<void> {
 
   for (const order of stuck) {
     try {
-      await autoRefundOrder(order, "provider_error");
-      console.log(
-        `[poll-orders] Swept stuck pending order ${order.id} (>${STUCK_PENDING_MINUTES}m, auto-refunded)`,
-      );
+      // P2-5: only claim "swept + refunded" when the race lock actually
+      // granted it (autoRefundOrder returns the boolean now).
+      const refunded = await autoRefundOrder(order, "provider_error");
+      if (refunded) {
+        console.log(
+          `[poll-orders] Swept stuck pending order ${order.id} (>${STUCK_PENDING_MINUTES}m, auto-refunded)`,
+        );
+      }
     } catch (error) {
       console.error(`[poll-orders] Sweep failed for ${order.id}:`, error);
     }
