@@ -36,6 +36,14 @@ export interface SmDispatchParams {
   metric: string;
   link: string; // raw target URL
   quantity: number;
+  /**
+   * Curated catalog service UUID (smm_services.id). Persisted on the order
+   * so GET /api/smm-orders can resolve `serviceName` via left-join — the
+   * INSERT used to omit it (BACKEND-ISSUES #10), leaving the column NULL
+   * forever. Optional for backward compat with test harnesses; the route
+   * always passes it.
+   */
+  smmServiceId?: string;
   /** Resolved service for SMM-A (JAP). */
   japServiceId: number;
   japRateMicroUsd: bigint;
@@ -234,6 +242,7 @@ export async function dispatchSmmOrder(
         userId: params.userId,
         status: "pending",
         metric: params.metric,
+        smmServiceId: params.smmServiceId ?? null, // BACKEND-ISSUES #10
         link: params.link,
         linkNormalized: normalized.normalized,
         quantity: BigInt(params.quantity),

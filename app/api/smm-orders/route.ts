@@ -213,6 +213,7 @@ export async function POST(req: NextRequest) {
       userId: session.user.id,
       walletId: wallet.id,
       metric: service.metric,
+      smmServiceId: service.id, // BACKEND-ISSUES #10 — persist for serviceName
       link,
       quantity,
       japServiceId: service.japServiceId,

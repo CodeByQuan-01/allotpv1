@@ -161,7 +161,12 @@ export async function pollSmmOrders(): Promise<void> {
           // Per-item inline { error } — skip that item, never abort the whole batch
           if (!result || "error" in result) continue;
 
-          await reconcileSmmOrder(order, result.status, result.remains);
+          await reconcileSmmOrder(
+            order,
+            result.status,
+            result.remains,
+            result.startCount,
+          );
         }
       } catch (error) {
         console.error(`[poll-smorders] ${providerName} batch poll failed:`, error);
@@ -176,21 +181,79 @@ export async function pollSmmOrders(): Promise<void> {
 }
 
 /**
+ * Persist provider-reported progress (BACKEND-ISSUES #11).
+ *
+ * CHANGE-ONLY writes: a value is written only when it differs from what the
+ * row already holds. That keeps `updated_at` meaningful for the stagnant
+ * backoff (a panel reporting the same numbers every tick IS stagnant and
+ * must keep backing off) and avoids pointless writes on the 30s cadence.
+ * Malformed progress values are skipped — a bad string must never kill the
+ * batch item or the tick.
+ */
+async function persistSmmProgress(
+  order: typeof schema.smmOrders.$inferSelect,
+  startCount: string | undefined,
+  remains: string | undefined,
+): Promise<void> {
+  const updates: Partial<typeof schema.smmOrders.$inferSelect> = {};
+  try {
+    if (startCount !== undefined && startCount !== "") {
+      const sc = BigInt(startCount);
+      if (order.startCount === null || order.startCount !== sc) {
+        updates.startCount = sc;
+      }
+    }
+    if (remains !== undefined && remains !== "") {
+      const rm = BigInt(remains);
+      if (order.remains === null || order.remains !== rm) {
+        updates.remains = rm;
+      }
+    }
+  } catch {
+    return; // non-numeric progress from the panel — ignore this tick
+  }
+
+  if (Object.keys(updates).length === 0) return;
+
+  try {
+    await db
+      .update(schema.smmOrders)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(schema.smmOrders.id, order.id));
+  } catch (error) {
+    console.error(
+      `[poll-smorders] progress persist failed for ${order.id}:`,
+      error,
+    );
+  }
+}
+
+/**
  * Reconcile a single SMM order with its polled status.
  * - Completed → capture (hold → captured), no refund
  * - Partial → partial refund (refund_kobo = remains * charged / quantity, floor)
  * - Canceled → full refund (release hold)
+ * All statuses first persist reported progress (#11).
  */
 async function reconcileSmmOrder(
   order: typeof schema.smmOrders.$inferSelect,
   status: SmOrderStatus,
   remains: string,
+  startCount?: string,
 ): Promise<void> {
   if (isTerminal(status)) {
     // Stop polling on final states: drop the order's cadence tracking so the
     // bounded map doesn't retain entries for settled orders.
     forgetPolledOrder(order.id);
   }
+
+  // BACKEND-ISSUES #11: persist the progress the provider reports
+  // (start_count / remains) so GET /api/smm-orders can drive a real
+  // determinate progress bar (delivered = quantity - remains). Previously
+  // nothing ever wrote start_count and `remains` was only written on
+  // Partial reconciliation, so in-flight orders always showed the
+  // indeterminate bar.
+  await persistSmmProgress(order, startCount, remains);
 
   switch (status) {
     case "Completed":
