@@ -431,3 +431,21 @@ export const rentalMessages = pgTable("rental_messages", {
     .defaultNow()
     .notNull(),
 });
+
+// --- Worker liveness heartbeats (migration 0015) ---------------------------
+//
+// Each poller loop UPSERTs a row after its runs (write-throttled to ~30s per
+// loop in the worker). Read by GET /api/overwatch/health for per-loop
+// freshness; the worker ALSO mirrors liveness to external dead-man switches
+// (Uptime Kuma push monitors / healthchecks.io) via the HEARTBEAT_PINGS env.
+// UPSERTed by design — this is operational state, not ledger data.
+export const workerHeartbeats = pgTable("worker_heartbeats", {
+  loop: text("loop").primaryKey(), // poll-orders | poll-smorders | poll-rentals | poll-balances | reconcile-deposits | retention-purge
+  lastRunAt: timestamp("last_run_at", { mode: "date" }).notNull(),
+  lastStatus: text("last_status").notNull().default("ok"), // ok | error
+  lastError: text("last_error"), // truncated error message (never secrets)
+  runCount: bigint("run_count", { mode: "bigint" }).notNull().default(0n),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});

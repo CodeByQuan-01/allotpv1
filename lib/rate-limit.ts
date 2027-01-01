@@ -34,12 +34,22 @@ export function rateLimit(
     bucket = { count: 0, resetAt: now + windowMs };
     buckets.set(key, bucket);
   }
+
+  const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+
+  // P2-6 (mistake-hunt): CHECK-then-CONSUME. The old code incremented before
+  // deciding, so every rejected (429) request inflated the bucket — on shared
+  // CGNAT IPs (common in Nigeria) one throttled user burned the whole NAT's
+  // quota for the window. Rejections now leave the count untouched.
+  if (bucket.count >= limit) {
+    return { ok: false, remaining: 0, retryAfterSec };
+  }
   bucket.count += 1;
 
   return {
-    ok: bucket.count <= limit,
+    ok: true,
     remaining: Math.max(0, limit - bucket.count),
-    retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+    retryAfterSec,
   };
 }
 

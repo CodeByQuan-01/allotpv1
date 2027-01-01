@@ -33,24 +33,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 1c. P1-7 (audit): money-adjacent route — per-user AND per-IP limits.
-  // Every call INSERTs a deposits row and fires an outbound Bachs API call
-  // (their quota); orders/smm-orders already comply, deposits didn't.
-  const ip = clientIp(req.headers);
-  const perUser = rateLimit(`deposits:user:${session.user.id}`, 5);
-  const perIp = rateLimit(`deposits:ip:${ip}`, 10);
-  if (!perUser.ok || !perIp.ok) {
-    return NextResponse.json(
-      { error: "Too many requests. Slow down." },
-      {
-        status: 429,
-        headers: {
-          "Retry-After": String(Math.max(perUser.retryAfterSec, perIp.retryAfterSec)),
-        },
-      },
-    );
-  }
-
   // 2. Parse and validate request body
   let body: { amountKobo?: string | number };
   try {
@@ -86,6 +68,26 @@ export async function POST(req: NextRequest) {
         minimumKobo: MINIMUM_DEPOSIT_KOBO.toString(),
       },
       { status: 400 },
+    );
+  }
+
+  // 2c. P1-7 (audit): money-adjacent route — per-user AND per-IP limits.
+  // Every call INSERTs a deposits row and fires an outbound Bachs API call
+  // (their quota); orders/smm-orders already comply, deposits didn't.
+  // P2-6: placed AFTER body validation so 400s (typo'd amounts, minimum
+  // violations) don't burn the quota — legitimate retry flows keep budget.
+  const ip = clientIp(req.headers);
+  const perUser = rateLimit(`deposits:user:${session.user.id}`, 5);
+  const perIp = rateLimit(`deposits:ip:${ip}`, 10);
+  if (!perUser.ok || !perIp.ok) {
+    return NextResponse.json(
+      { error: "Too many requests. Slow down." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(Math.max(perUser.retryAfterSec, perIp.retryAfterSec)),
+        },
+      },
     );
   }
 
