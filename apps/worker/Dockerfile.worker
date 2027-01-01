@@ -18,6 +18,10 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@allotp/worker..."
 COPY packages/db ./packages/db
 COPY packages/providers ./packages/providers
 COPY apps/worker ./apps/worker
+# Shared rental helpers live under app/api/rentals and are also bundled by the
+# worker (poll-rentals.ts imports them), so copy that module into the build.
+COPY app/api/rentals/_shared.ts ./app/api/rentals/_shared.ts
+COPY lib/email.ts ./lib/email.ts
 RUN cd apps/worker && pnpm run build
 
 # ---------- Stage 2: runner ----------
