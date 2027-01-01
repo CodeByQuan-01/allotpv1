@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { createCheckoutSession } from "@allotp/providers";
 import { db, schema } from "@allotp/db";
 import { eq } from "drizzle-orm";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 const MINIMUM_DEPOSIT_KOBO = 100000n; // ₦1,000 minimum deposit (well above corridor minimums)
 
@@ -29,6 +30,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "Email not verified. Check your inbox for the verification link." },
       { status: 403 },
+    );
+  }
+
+  // 1c. P1-7 (audit): money-adjacent route — per-user AND per-IP limits.
+  // Every call INSERTs a deposits row and fires an outbound Bachs API call
+  // (their quota); orders/smm-orders already comply, deposits didn't.
+  const ip = clientIp(req.headers);
+  const perUser = rateLimit(`deposits:user:${session.user.id}`, 5);
+  const perIp = rateLimit(`deposits:ip:${ip}`, 10);
+  if (!perUser.ok || !perIp.ok) {
+    return NextResponse.json(
+      { error: "Too many requests. Slow down." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(Math.max(perUser.retryAfterSec, perIp.retryAfterSec)),
+        },
+      },
     );
   }
 

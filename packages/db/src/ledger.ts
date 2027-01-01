@@ -239,6 +239,81 @@ export async function refundOrderHold(opts: {
 }
 
 /**
+ * Capture an OTP order's hold on delivery (P0-2, backend perf audit).
+ *
+ * The OTP mirror of the SMM capture flow: when a code is delivered, move
+ * `amountKobo` out of `held_kobo` (it becomes revenue — `available_kobo` is
+ * NOT credited back) and write the `capture` ledger entry, in ONE transaction
+ * whose atomic status transition is the race lock. Whoever lands
+ * `pending|canceling → received` first wins: a concurrent refund sees zero
+ * claimed rows and backs off (and vice versa — a received order is never
+ * refunded).
+ *
+ * Before this, no OTP path ever moved held_kobo or wrote a capture entry:
+ * held_kobo grew forever and solvency's OTP revenue was permanently 0.
+ *
+ * @returns true when this call performed the transition + capture.
+ */
+export async function captureOrderHold(opts: {
+  orderId: string;
+  userId: string;
+  amountKobo: bigint;
+  /** Delivered OTP code (stored on the order when provided). */
+  otpCode?: string | null;
+}): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const updated = await tx
+      .update(orders)
+      .set({
+        status: "received",
+        ...(opts.otpCode !== undefined ? { otpCode: opts.otpCode } : {}),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(orders.id, opts.orderId),
+          sql`${orders.status} IN ('pending', 'canceling')`,
+        ),
+      )
+      .returning({ id: orders.id });
+
+    if (updated.length === 0) return false; // race: order already terminal/refunded
+
+    const [wallet] = await tx
+      .select()
+      .from(wallets)
+      .where(eq(wallets.userId, opts.userId))
+      .for("update");
+
+    if (!wallet) {
+      console.error(`[captureOrderHold] No wallet for user ${opts.userId}`);
+      return false;
+    }
+
+    // Typed-JS math via .set() (PG 42725 lesson) — wallet row-locked above.
+    // Capture consumes the hold; available_kobo is untouched.
+    const held = wallet.heldKobo as bigint;
+    await tx
+      .update(wallets)
+      .set({
+        heldKobo: held > opts.amountKobo ? held - opts.amountKobo : 0n,
+        updatedAt: new Date(),
+      })
+      .where(eq(wallets.id, wallet.id));
+
+    await appendLedgerEntry(tx, {
+      walletId: wallet.id,
+      type: "capture",
+      amountKobo: opts.amountKobo,
+      referenceId: opts.orderId,
+      referenceType: "order",
+    });
+
+    return true;
+  });
+}
+
+/**
  * Verify a wallet's available_kobo + held_kobo equals the signed sum of its
  * ledger_entries. Nightly invariant check.
  */

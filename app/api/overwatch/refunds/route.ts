@@ -43,7 +43,22 @@ export async function GET(req: NextRequest) {
   const statusFilter = params.get("status")?.split(",").filter(Boolean) ?? null;
   const from = params.get("from");
   const to = params.get("to");
-  const limit = Math.min(Number(params.get("limit") ?? 200), 1000);
+  // P2-4: invalid date strings → Invalid Date → PG error → 500.
+  if (
+    (from && Number.isNaN(new Date(from).getTime())) ||
+    (to && Number.isNaN(new Date(to).getTime()))
+  ) {
+    return NextResponse.json(
+      { error: "Invalid 'from'/'to' date" },
+      { status: 400 },
+    );
+  }
+  // P2-4: NaN/negative limit reached the query → PG error → 500.
+  const rawLimit = Number(params.get("limit") ?? 200);
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), 1000)
+      : 200;
   const asCsv = params.get("format") === "csv";
 
   const wantOtp = !typeFilter || typeFilter === "otp";

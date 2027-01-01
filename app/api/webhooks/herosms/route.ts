@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, schema, refundOrderHold } from "@allotp/db";
-import { eq, and } from "drizzle-orm";
+import { db, schema, refundOrderHold, captureOrderHold } from "@allotp/db";
+import { eq, and, sql } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
 
 /**
@@ -76,7 +76,10 @@ async function processPayload(body: Record<string, unknown>): Promise<void> {
 
     // Map status to our order status
     let newStatus: string | null = null;
-    if (status === 2 || code) {
+    // P2-12: "received" requires an actual code — a status-2 payload without
+    // one would store otpCode:null AND drop the order from the poller's
+    // pending sweep, so the code could never be fetched. Leave it pending.
+    if (code) {
       newStatus = "received";
     } else if (status === 3) {
       newStatus = "refunded";
@@ -87,21 +90,32 @@ async function processPayload(body: Record<string, unknown>): Promise<void> {
     if (!newStatus) continue;
 
     if (newStatus === "received") {
-      // Atomic transition with race lock (only if pending)
-      await db
-        .update(schema.orders)
-        .set({
-          status: "received",
-          otpCode: code ?? null,
-          updatedAt: new Date(),
+      // P0-2: atomic pending→received + hold capture (wallet math + capture
+      // ledger entry in one transaction — previously the status flipped but
+      // held_kobo was never released, so "held" grew forever).
+      const [order] = await db
+        .select({
+          id: schema.orders.id,
+          userId: schema.orders.userId,
+          chargedKobo: schema.orders.chargedKobo,
         })
+        .from(schema.orders)
         .where(
           and(
             eq(schema.orders.upstreamOrderId, orderId),
             eq(schema.orders.upstreamProvider, "herosms"),
-            eq(schema.orders.status, "pending"),
+            sql`${schema.orders.status} IN ('pending', 'canceling')`,
           ),
-        );
+        )
+        .limit(1);
+      if (order) {
+        await captureOrderHold({
+          orderId: order.id,
+          userId: order.userId,
+          amountKobo: order.chargedKobo,
+          otpCode: code ?? null,
+        });
+      }
       continue;
     }
 

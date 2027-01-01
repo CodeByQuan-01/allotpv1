@@ -78,35 +78,50 @@ export async function createCheckoutSession(
     throw new Error("BACHS_SECRET_KEY is not set");
   }
 
-  // Convert kobo to NGN string (kobo is 1/100 of a naira)
-  const amountNaira = (Number(params.amountKobo) / 100).toFixed(2);
+  // Convert kobo to NGN string WITHOUT floats (P2-13; codebase rule: money
+  // is BigInt/string only). Kobo is 1/100 of a naira.
+  const nairaPart = params.amountKobo / 100n;
+  const koboPart = (params.amountKobo % 100n).toString().padStart(2, "0");
+  const amountNaira = `${nairaPart}.${koboPart}`;
 
   const baseUrl = getBachsBaseUrl();
-  const response = await fetch(`${baseUrl}/v1/checkout-sessions`, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${secretKey}`,
-      "Content-Type": "application/json",
-      "Idempotency-Key": params.depositId,
-    },
-    body: JSON.stringify({
-      pricing: {
-        currency: "NGN",
-        amount: amountNaira,
+  // P1-7: hard 10s timeout covering the WHOLE request — a hung Bachs endpoint
+  // must not pin the route handler (and its DB pool connection) forever. The
+  // signal stays live through the body read (P2-7 pattern: header-arrival
+  // timer-clearing leaves body reads unbounded).
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`${baseUrl}/v1/checkout-sessions`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${secretKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": params.depositId,
       },
-      payment_method_types: ["NGN_BANK_TRANSFER", "NGN_OPAY"],
-      expires_in_minutes: 30,
-      metadata: params.metadata ?? {},
-    }),
-  });
+      body: JSON.stringify({
+        pricing: {
+          currency: "NGN",
+          amount: amountNaira,
+        },
+        payment_method_types: ["NGN_BANK_TRANSFER", "NGN_OPAY"],
+        expires_in_minutes: 30,
+        metadata: params.metadata ?? {},
+      }),
+      signal: controller.signal,
+    });
 
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Bachs checkout session creation failed: ${response.status} ${error}`);
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(
+        `Bachs checkout session creation failed: ${response.status} ${text}`,
+      );
+    }
+
+    return JSON.parse(text) as BachsCheckoutSession;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const session = (await response.json()) as BachsCheckoutSession;
-  return session;
 }
 
 export interface BachsCheckoutSettings {

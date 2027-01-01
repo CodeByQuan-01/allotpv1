@@ -26,6 +26,9 @@ const FX_ROW_ID = "usd_ngn";
 const MICRO_NGN_PER_NAIRA = 1_000_000n; // ₦1 = 10^6 micro-ngn
 const KOBO_SCALE = 10_000_000_000n; // 1 kobo = 10^10
 
+/** P2-6: BigInt("abc")/BigInt("1.5") throw uncaught SyntaxError → 500. */
+const NON_NEG_INT = /^(0|[1-9][0-9]*)$/;
+
 /** Compute effective FX from base + spread, or manual override. */
 function effectiveFx(
   baseRateMicroNgN: bigint,
@@ -170,6 +173,19 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (body.manual_override_micro_ngn !== undefined) {
+    if (
+      body.manual_override_micro_ngn !== null &&
+      (typeof body.manual_override_micro_ngn !== "string" ||
+        !NON_NEG_INT.test(body.manual_override_micro_ngn))
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "manual_override_micro_ngn must be a non-negative integer string or null",
+        },
+        { status: 400 },
+      );
+    }
     updates.manualOverrideMicroNgN =
       body.manual_override_micro_ngn === null
         ? null
@@ -178,6 +194,15 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (body.base_rate_micro_ngn !== undefined) {
+    if (
+      typeof body.base_rate_micro_ngn !== "string" ||
+      !NON_NEG_INT.test(body.base_rate_micro_ngn)
+    ) {
+      return NextResponse.json(
+        { error: "base_rate_micro_ngn must be a non-negative integer string" },
+        { status: 400 },
+      );
+    }
     updates.baseRateMicroNgN = BigInt(body.base_rate_micro_ngn);
   }
 

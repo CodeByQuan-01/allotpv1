@@ -15,7 +15,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const limit = Math.min(Number(req.nextUrl.searchParams.get("limit") ?? 50), 200);
+  // P2-4: Number("abc") → NaN flowed into .limit() → PG error → 500.
+  const rawLimit = Number(req.nextUrl.searchParams.get("limit") ?? 50);
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), 200)
+      : 50;
 
   const rows = await db
     .select({

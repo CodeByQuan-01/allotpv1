@@ -316,7 +316,16 @@ export class SmsPoolProvider implements OtpProvider {
       }),
     );
     const parsed = activeSchema.safeParse(data);
-    if (!parsed.success) return [];
+    if (!parsed.success) {
+      // P2-8: keep returning [] for resilience, but LOG the shape drift —
+      // otherwise a SMSPool API change silently stops batch polling and
+      // smspool orders only resolve via webhook (or never).
+      console.error(
+        "[smspool] /request/active failed schema validation:",
+        parsed.error.issues.slice(0, 3),
+      );
+      return [];
+    }
     return parsed.data;
   }
 

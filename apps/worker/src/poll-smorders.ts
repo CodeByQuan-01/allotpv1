@@ -1,5 +1,5 @@
 import { db, schema, appendLedgerEntry } from "@allotp/db";
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, sql, asc } from "drizzle-orm";
 import {
   JapProvider,
   MoreThanPanelProvider,
@@ -46,6 +46,9 @@ function isTerminal(status: SmOrderStatus): boolean {
  * Poll all non-terminal SMM orders, batched by provider.
  */
 export async function pollSmmOrders(): Promise<void> {
+  // P1-5: oldest-first, bounded per tick — a >100-order backlog with 1s
+  // inter-batch spacing can exceed the 30s interval; LIMIT keeps each tick's
+  // work bounded and the backlog drains over successive ticks.
   const pendingOrders = await db
     .select()
     .from(schema.smmOrders)
@@ -54,7 +57,9 @@ export async function pollSmmOrders(): Promise<void> {
         sql`${schema.smmOrders.status} IN ('pending', 'in_progress', 'processing')`,
         sql`${schema.smmOrders.needsReconcile} = FALSE`,
       ),
-    );
+    )
+    .orderBy(asc(schema.smmOrders.createdAt))
+    .limit(500);
 
   if (pendingOrders.length === 0) return;
 
@@ -342,11 +347,20 @@ function sleep(ms: number): Promise<void> {
 
 export function startPollSmmOrdersWorker(): void {
   console.log("[poll-smorders] Worker started");
-  // Run every 30 seconds (SMM orders are slower than OTP)
+  // P1-4: in-flight guard — with batched upstream calls + 1s spacing, a slow
+  // tick must not stack overlapping runs (duplicate upstream traffic,
+  // pile-up on the same wallet rows).
+  let inFlight = false;
   const run = () => {
-    pollSmmOrders().catch((err) => {
-      console.error("[poll-smorders] Run error:", err);
-    });
+    if (inFlight) return;
+    inFlight = true;
+    pollSmmOrders()
+      .catch((err) => {
+        console.error("[poll-smorders] Run error:", err);
+      })
+      .finally(() => {
+        inFlight = false;
+      });
   };
   run();
   setInterval(run, 30 * 1000);

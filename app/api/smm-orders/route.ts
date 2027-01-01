@@ -6,6 +6,10 @@ import { eq, desc, and } from "drizzle-orm";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { getOrCreateWallet } from "@/lib/wallet";
 
+/** P2-5: validate uuid-shaped inputs before they reach a uuid column. */
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * GET /api/smm-orders — the user's SMM order history.
  *
@@ -134,6 +138,14 @@ export async function POST(req: NextRequest) {
   if (!smmServiceId || !link || !Number.isFinite(quantity) || quantity <= 0) {
     return NextResponse.json(
       { error: "smmServiceId, link, and a positive quantity are required" },
+      { status: 400 },
+    );
+  }
+  // P2-5: user input went straight into a uuid column compare — an invalid
+  // UUID made Postgres raise 22P02 → 500. Reject with a clean 400 first.
+  if (!UUID_RE.test(smmServiceId)) {
+    return NextResponse.json(
+      { error: "smmServiceId must be a valid UUID" },
       { status: 400 },
     );
   }

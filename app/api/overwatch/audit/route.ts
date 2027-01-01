@@ -26,8 +26,15 @@ export async function GET(req: NextRequest) {
   const reason = params.get("reason");
   const from = params.get("from");
   const to = params.get("to");
-  const limit = Math.min(Number(params.get("limit") ?? 100), 500);
-  const offset = Math.max(Number(params.get("offset") ?? 0), 0);
+  // P2-4: NaN/negative limit or offset reached the query → PG error → 500.
+  const rawLimit = Number(params.get("limit") ?? 100);
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), 500)
+      : 100;
+  const rawOffset = Number(params.get("offset") ?? 0);
+  const offset =
+    Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
 
   const conditions = [];
   if (provider) {
@@ -36,8 +43,21 @@ export async function GET(req: NextRequest) {
     );
   }
   if (reason) conditions.push(eq(schema.failoverAuditEvents.reason, reason));
-  if (from) conditions.push(gte(schema.failoverAuditEvents.createdAt, new Date(from)));
-  if (to) conditions.push(lte(schema.failoverAuditEvents.createdAt, new Date(to)));
+  // P2-4: invalid date strings → Invalid Date → PG error → 500.
+  if (from) {
+    const fromDate = new Date(from);
+    if (Number.isNaN(fromDate.getTime())) {
+      return NextResponse.json({ error: "Invalid 'from' date" }, { status: 400 });
+    }
+    conditions.push(gte(schema.failoverAuditEvents.createdAt, fromDate));
+  }
+  if (to) {
+    const toDate = new Date(to);
+    if (Number.isNaN(toDate.getTime())) {
+      return NextResponse.json({ error: "Invalid 'to' date" }, { status: 400 });
+    }
+    conditions.push(lte(schema.failoverAuditEvents.createdAt, toDate));
+  }
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 

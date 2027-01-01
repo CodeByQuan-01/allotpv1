@@ -1,5 +1,5 @@
-import { db, schema, appendLedgerEntry } from "@allotp/db";
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { db, schema, appendLedgerEntry, captureOrderHold } from "@allotp/db";
+import { eq, and, inArray, sql, asc } from "drizzle-orm";
 import {
   SmsPoolProvider,
   HeroSmsProvider,
@@ -50,8 +50,10 @@ export async function pollSmspoolBatch(): Promise<void> {
   const activeOrders = await smspool.getActiveOrders();
   if (activeOrders.length === 0) return;
 
-  // Find our pending orders matching these active upstream IDs
-  const upstreamIds = activeOrders.map((o) => String(o.id));
+  // Find our pending orders matching these active upstream IDs.
+  // P1-5: cap the ID list — a huge upstream active set shouldn't build an
+  // unbounded IN (...) or materialize every matching row in one tick.
+  const upstreamIds = activeOrders.slice(0, 500).map((o) => String(o.id));
   const pendingOrders = await db
     .select()
     .from(schema.orders)
@@ -61,7 +63,9 @@ export async function pollSmspoolBatch(): Promise<void> {
         inArray(schema.orders.upstreamOrderId, upstreamIds),
         eq(schema.orders.status, "pending"),
       ),
-    );
+    )
+    .orderBy(asc(schema.orders.createdAt))
+    .limit(500);
 
   for (const order of pendingOrders) {
     const active = activeOrders.find((o) => String(o.id) === order.upstreamOrderId);
@@ -90,6 +94,9 @@ export async function pollSmspoolBatch(): Promise<void> {
  * Poll HeroSMS pending orders via getStatusV2 (webhook is primary).
  */
 export async function pollHeroSms(): Promise<void> {
+  // P1-5: oldest-first, bounded per tick — a backlog drains over successive
+  // ticks instead of firing unbounded sequential upstream HTTP calls (each
+  // with a 10s timeout) in one run.
   const pendingOrders = await db
     .select()
     .from(schema.orders)
@@ -98,7 +105,9 @@ export async function pollHeroSms(): Promise<void> {
         eq(schema.orders.upstreamProvider, "herosms"),
         eq(schema.orders.status, "pending"),
       ),
-    );
+    )
+    .orderBy(asc(schema.orders.createdAt))
+    .limit(200);
 
   for (const order of pendingOrders) {
     try {
@@ -114,6 +123,7 @@ export async function pollHeroSms(): Promise<void> {
  * Poll Tiger SMS pending orders via getStatus (webhook is primary).
  */
 export async function pollTigerSms(): Promise<void> {
+  // P1-5: oldest-first, bounded per tick (see pollHeroSms).
   const pendingOrders = await db
     .select()
     .from(schema.orders)
@@ -122,7 +132,9 @@ export async function pollTigerSms(): Promise<void> {
         eq(schema.orders.upstreamProvider, "tigersms"),
         eq(schema.orders.status, "pending"),
       ),
-    );
+    )
+    .orderBy(asc(schema.orders.createdAt))
+    .limit(200);
 
   for (const order of pendingOrders) {
     try {
@@ -134,25 +146,22 @@ export async function pollTigerSms(): Promise<void> {
   }
 }
 
-/** Mark an order as received (code arrived). Atomic race lock. */
+/**
+ * Mark an order as received (code arrived) AND capture its hold (P0-2):
+ * one atomic transaction — status transition is the race lock, wallet math +
+ * `capture` ledger entry ride along. A concurrent refund backs off (zero
+ * claimed rows) and vice versa.
+ */
 async function markOrderReceived(order: typeof schema.orders.$inferSelect, code: string): Promise<void> {
-  const result = await db
-    .update(schema.orders)
-    .set({
-      status: "received",
-      otpCode: code,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(schema.orders.id, order.id),
-        eq(schema.orders.status, "pending"), // race lock: only if still pending
-      ),
-    )
-    .returning();
+  const captured = await captureOrderHold({
+    orderId: order.id,
+    userId: order.userId,
+    amountKobo: order.chargedKobo,
+    otpCode: code,
+  });
 
-  if (result.length > 0) {
-    console.log(`[poll-orders] Order ${order.id} received code`);
+  if (captured) {
+    console.log(`[poll-orders] Order ${order.id} received code (hold captured)`);
   }
 }
 
@@ -182,7 +191,9 @@ async function reconcileOrder(
  * Race lock: never refund an order that is 'received' or 'captured'.
  */
 async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonCode: string): Promise<void> {
-  await db.transaction(async (tx) => {
+  // P2-10: track whether the race lock actually granted the refund — the
+  // success log used to fire even when the transaction backed off.
+  const refunded = await db.transaction(async (tx) => {
     // Atomic transition: only refund if still pending/canceling
     const updated = await tx
       .update(schema.orders)
@@ -202,7 +213,7 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
     if (updated.length === 0) {
       // Race: SMS arrived first or already terminal — block refund
       console.log(`[poll-orders] Order ${order.id}: race lock blocked auto-refund`);
-      return;
+      return false;
     }
 
     // Find wallet and release hold
@@ -214,7 +225,7 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
 
     if (!wallet) {
       console.error(`[poll-orders] No wallet for user ${order.userId}`);
-      return;
+      return false;
     }
 
     // Typed-JS math via .set() — raw sql`${bigintValue}` sends untyped params
@@ -239,9 +250,13 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
       referenceId: order.id,
       referenceType: "order",
     });
+
+    return true;
   });
 
-  console.log(`[poll-orders] Order ${order.id} auto-refunded (${reasonCode})`);
+  if (refunded) {
+    console.log(`[poll-orders] Order ${order.id} auto-refunded (${reasonCode})`);
+  }
 }
 
 /**
@@ -251,7 +266,14 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
 export function startPollOrdersWorker(): void {
   console.log("[poll-orders] Worker started");
 
+  // P1-4: in-flight guard. Per-order upstream calls carry a 10s timeout each;
+  // with a degraded provider a tick can outlive the 5s interval. Without this
+  // guard, overlapping runs re-SELECT the same pending rows and re-fire the
+  // same upstream calls (rate-limit ban risk + pile-up on wallet rows).
+  let inFlight = false;
   const runAll = async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
       await Promise.allSettled([
         pollSmspoolBatch(),
@@ -260,10 +282,12 @@ export function startPollOrdersWorker(): void {
       ]);
     } catch (error) {
       console.error("[poll-orders] Run error:", error);
+    } finally {
+      inFlight = false;
     }
   };
 
   // Run immediately, then every 5 seconds
-  runAll();
-  setInterval(runAll, 5 * 1000);
+  void runAll();
+  setInterval(() => void runAll(), 5 * 1000);
 }

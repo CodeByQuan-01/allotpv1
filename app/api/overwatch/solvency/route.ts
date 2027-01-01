@@ -29,13 +29,17 @@ export async function GET(req: NextRequest) {
     .from(schema.wallets);
 
   // --- OTP orders: captured revenue + COGS ---
+  // P0-2 follow-through: delivered OTP orders land in 'received' (hold is
+  // captured via captureOrderHold at delivery); 'captured' is kept for
+  // fulfilment-confirmed/legacy rows. Previously this filtered a status no
+  // code ever set, so OTP revenue/COGS were permanently 0.
   const [otpCaptured] = await db
     .select({
       revenue: sql<bigint>`COALESCE(SUM(charged_kobo), 0)`,
       cogs: sql<bigint>`COALESCE(SUM(landed_cost_kobo), 0)`,
     })
     .from(schema.orders)
-    .where(eq(schema.orders.status, "captured"));
+    .where(sql`${schema.orders.status} IN ('received', 'captured')`);
 
   // --- SMM orders: completed + partial (net of partial refunds) ---
   const [smmDelivered] = await db
