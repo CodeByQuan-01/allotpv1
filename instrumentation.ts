@@ -13,6 +13,17 @@ import * as Sentry from "@sentry/nextjs";
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     await import("./sentry.server.config");
+
+    // P2-3: restore provider circuit-breaker state from Postgres on boot —
+    // otherwise every web restart sends a provider already in cooldown three
+    // more failures before the in-memory breaker re-opens. (The worker
+    // restores its own copy in main.ts.)
+    try {
+      const { restoreCircuits } = await import("@allotp/providers");
+      await restoreCircuits();
+    } catch (error) {
+      console.error("[instrumentation] restoreCircuits failed:", error);
+    }
   }
 
   if (process.env.NEXT_RUNTIME === "edge") {

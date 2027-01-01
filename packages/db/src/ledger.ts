@@ -328,7 +328,15 @@ export async function verifyWalletInvariant(
 
   const [sum] = await db
     .select({
-      ledgerSum: sql<bigint>`COALESCE(SUM(amount_kobo), 0)`,
+      // P2-2: invariant matched to the ACTUAL entry convention. hold /
+      // release / refund entries are net-zero transfers (they move
+      // available↔held, not the total); only deposits (+) and captures (−)
+      // change available+held. The old formula compared against SUM(all
+      // entries) — false after any hold, a latent false-alarm machine.
+      ledgerSum: sql<bigint>`
+        COALESCE(SUM(amount_kobo) FILTER (WHERE type IN ('deposit', 'adjustment')), 0)
+        - COALESCE(SUM(amount_kobo) FILTER (WHERE type = 'capture'), 0)
+      `,
     })
     .from(ledgerEntries)
     .where(eq(ledgerEntries.walletId, walletId));

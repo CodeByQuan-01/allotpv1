@@ -1,5 +1,5 @@
 import { db, schema, appendLedgerEntry, captureOrderHold } from "@allotp/db";
-import { eq, and, inArray, sql, asc } from "drizzle-orm";
+import { eq, and, inArray, sql, asc, lt } from "drizzle-orm";
 import {
   SmsPoolProvider,
   HeroSmsProvider,
@@ -260,6 +260,45 @@ async function autoRefundOrder(order: typeof schema.orders.$inferSelect, reasonC
 }
 
 /**
+ * P1-8: TTL sweeper for stuck pending orders. The worker docs promise
+ * "timeout auto-refunds", but no such code existed — orders whose
+ * post-dispatch UPDATE failed (no upstream_provider/upstream_order_id, so no
+ * poller or webhook can EVER match them) or whose upstream silently never
+ * terminated held `held_kobo` forever.
+ *
+ * Provider hold windows are ~20 min (see OTP_ORDER_EXPIRY_MS in the orders
+ * API), so anything still pending/canceling 30 min after creation is refunded
+ * through the same race-locked autoRefundOrder path (never a received order).
+ */
+const STUCK_PENDING_MINUTES = 30;
+
+export async function sweepStuckPendingOrders(): Promise<void> {
+  const cutoff = new Date(Date.now() - STUCK_PENDING_MINUTES * 60 * 1000);
+  const stuck = await db
+    .select()
+    .from(schema.orders)
+    .where(
+      and(
+        sql`${schema.orders.status} IN ('pending', 'canceling')`,
+        lt(schema.orders.createdAt, cutoff),
+      ),
+    )
+    .orderBy(asc(schema.orders.createdAt))
+    .limit(50);
+
+  for (const order of stuck) {
+    try {
+      await autoRefundOrder(order, "provider_error");
+      console.log(
+        `[poll-orders] Swept stuck pending order ${order.id} (>${STUCK_PENDING_MINUTES}m, auto-refunded)`,
+      );
+    } catch (error) {
+      console.error(`[poll-orders] Sweep failed for ${order.id}:`, error);
+    }
+  }
+}
+
+/**
  * Run all pollers. Schedule every few seconds for Tiger/HeroSMS,
  * SMSPool batch polling can be slightly less frequent.
  */
@@ -290,4 +329,19 @@ export function startPollOrdersWorker(): void {
   // Run immediately, then every 5 seconds
   void runAll();
   setInterval(() => void runAll(), 5 * 1000);
+
+  // P1-8: stuck-pending sweeper — every 60s (separate cadence; the 5s poll
+  // ticks handle live orders, this handles the abandoned ones).
+  let sweeping = false;
+  const sweep = () => {
+    if (sweeping) return;
+    sweeping = true;
+    sweepStuckPendingOrders()
+      .catch((err) => console.error("[poll-orders] Sweep error:", err))
+      .finally(() => {
+        sweeping = false;
+      });
+  };
+  void sweep();
+  setInterval(sweep, 60 * 1000);
 }
