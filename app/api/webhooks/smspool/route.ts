@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifySmspoolSignature } from "@allotp/providers";
-import { db, schema, appendLedgerEntry } from "@allotp/db";
+import { verifySmspoolSignature, parseRentalWebhookEvent, expiringLeadHours } from "@allotp/providers";
+import { db, schema, appendLedgerEntry, captureOrderHold } from "@allotp/db";
 import { eq, and, sql } from "drizzle-orm";
+import * as Sentry from "@sentry/nextjs";
+import {
+  insertRentalMessage,
+  markRentalNeedsReconcile,
+  sendRentalExpiryReminder,
+} from "@/app/api/rentals/_shared";
 
 /**
  * SMSPool webhook handler.
@@ -13,13 +19,21 @@ import { eq, and, sql } from "drizzle-orm";
  * - Answer with ANY 2xx within 5 seconds.
  * - Non-2xx responses retry after 15, 45, and 90 seconds; HTTP 410 stops retries.
  *
- * Events handled (Phase 4 — one-time OTP focus):
+ * Events handled:
+ * Phase 4 (one-time OTP):
  * - order.code: SMS arrived. Prefer order_code, code, full_code, unix_timestamp
  *   over legacy orderid, sms, full_sms, type, timestamp.
  * - order.status (opt-in): order ended without a code (expired, refunded, cancelled)
  *   — speeds up guaranteed auto-refunds.
- * - rental.* / balance.low / subaccount.spend_limit / webhook.test: acknowledged,
- *   logged, no-op for Phase 4 (rentals are Phase 4b).
+ * Phase 4b (rentals — fail closed: rental.* WITHOUT an event id → 400):
+ * - rental.sms: SMS arrived on a rental. `full_sms` ONLY (no pre-extracted
+ *   code) → store append-only + extract the OTP locally via regex.
+ * - rental.expiring: 48h/24h renewal notice → set the reminder flag (at most
+ *   one email per flag) — never charges anything.
+ * - rental.auto_extend: surprise auto-extension → CHARGE NOTHING; flag
+ *   needs_reconcile + Sentry alert (auto-extend stays off by default).
+ * Others:
+ * - balance.low / subaccount.spend_limit / webhook.test: acknowledged, logged.
  */
 export async function POST(req: NextRequest) {
   // 1. Read raw body for signature verification
@@ -77,6 +91,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Missing event" }, { status: 400 });
   }
 
+  // 4b. FAIL CLOSED for rental events: no event id → no dedupe possible →
+  //     reject with 400 so SMSPool retries with a well-formed delivery.
+  if (event.startsWith("rental.") && !eventId) {
+    console.error(`[SMSPool Webhook] ${event}: missing event id (fail closed)`);
+    return NextResponse.json({ error: "Missing event id" }, { status: 400 });
+  }
+
   try {
     await handleSmspoolEvent(event, body, eventId);
   } catch (error) {
@@ -123,10 +144,13 @@ async function handleSmspoolEvent(
       await handleOrderStatus(body);
       break;
     case "rental.sms":
-    case "rental.auto_extend":
+      await handleRentalSms(body, eventId);
+      break;
     case "rental.expiring":
-      // Phase 4b — rentals. Acknowledge and no-op for now.
-      console.log(`[SMSPool Webhook] ${event} received (Phase 4b — no-op)`);
+      await handleRentalExpiring(body, eventId);
+      break;
+    case "rental.auto_extend":
+      await handleRentalAutoExtend(body, eventId);
       break;
     case "balance.low":
       console.warn(`[SMSPool Webhook] balance.low alert: ${JSON.stringify(body)}`);
@@ -158,30 +182,50 @@ async function handleOrderCode(body: Record<string, unknown>): Promise<void> {
     return;
   }
 
-  // Atomic transition: only update if order is still pending (cancel-vs-SMS race lock)
-  const result = await db
-    .update(schema.orders)
-    .set({
-      status: "received",
-      otpCode: code ?? null,
-      updatedAt: new Date(),
+  // P2-12 consistency: an order.code event without a code can't be fulfilled
+  // — leave the order pending so the batch poller (or a later event) fetches
+  // it instead of stranding a codeless "received".
+  if (!code) {
+    console.log(
+      `[SMSPool Webhook] order.code ${orderId}: no code in payload — leaving order pending`,
+    );
+    return;
+  }
+
+  // P0-2: atomic pending→received + hold capture (wallet math + capture
+  // ledger entry in ONE transaction — the old status-only flip left
+  // held_kobo stranded forever and solvency blind to OTP revenue).
+  // Race lock: IN ('pending','canceling') — capture vs refund, first wins.
+  const [order] = await db
+    .select({
+      id: schema.orders.id,
+      userId: schema.orders.userId,
+      chargedKobo: schema.orders.chargedKobo,
     })
+    .from(schema.orders)
     .where(
       and(
         eq(schema.orders.upstreamOrderId, orderId),
         eq(schema.orders.upstreamProvider, "smspool"),
-        eq(schema.orders.status, "pending"),
+        sql`${schema.orders.status} IN ('pending', 'canceling')`,
       ),
     )
-    .returning();
+    .limit(1);
 
-  if (result.length === 0) {
-    // Order not found or already in a terminal/canceling state — race lock blocked this
+  if (!order) {
+    // Order not found or already terminal — race lock blocked this
     console.log(`[SMSPool Webhook] order.code ${orderId}: order not pending (race lock or terminal state)`);
     return;
   }
 
-  console.log(`[SMSPool Webhook] order.code ${orderId}: code received`);
+  await captureOrderHold({
+    orderId: order.id,
+    userId: order.userId,
+    amountKobo: order.chargedKobo,
+    otpCode: code,
+  });
+
+  console.log(`[SMSPool Webhook] order.code ${orderId}: code received (hold captured)`);
 }
 
 /**
@@ -318,4 +362,179 @@ async function releaseHoldAndRefund(
     referenceId: order.id,
     referenceType: "order",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4b — rental.* events
+// ---------------------------------------------------------------------------
+
+/**
+ * rental.sms: SMS arrived on a rental number.
+ * Payload carries `full_sms` ONLY — extract the OTP code locally.
+ * Append-only insert (dedupe: unique upstream_message_id = evt:<event_id>,
+ * plus a content check so the worker's poll path can't double-store).
+ * Unknown rental_code → 200 + log (never 4xx: SMSPool would retry forever).
+ */
+async function handleRentalSms(
+  body: Record<string, unknown>,
+  headerEventId: string | null,
+): Promise<void> {
+  const parsed = parseRentalWebhookEvent(body);
+  if (!parsed || parsed.event !== "rental.sms") {
+    console.warn("[SMSPool Webhook] rental.sms: malformed payload");
+    return;
+  }
+
+  const [rental] = await db
+    .select({ id: schema.rentals.id, status: schema.rentals.status })
+    .from(schema.rentals)
+    .where(
+      and(
+        eq(schema.rentals.upstreamOrderId, parsed.rentalCode),
+        eq(schema.rentals.upstreamProvider, "smspool"),
+      ),
+    )
+    .limit(1);
+
+  if (!rental) {
+    // Unknown/expired-out rental code — acknowledge, log, move on.
+    console.log(`[SMSPool Webhook] rental.sms: unknown rental_code ${parsed.rentalCode}`);
+    return;
+  }
+
+  const receivedAt =
+    parsed.unixTimestamp !== null
+      ? new Date(parsed.unixTimestamp * 1000)
+      : new Date();
+
+  const inserted = await insertRentalMessage({
+    rentalId: rental.id,
+    // Header event id is the dedupe anchor (unchanged across retries).
+    upstreamMessageId: `evt:${headerEventId ?? parsed.eventId}`,
+    rawSms: parsed.fullSms,
+    receivedAt,
+  });
+
+  console.log(
+    `[SMSPool Webhook] rental.sms ${parsed.rentalCode}: ${inserted ? "stored" : "duplicate"}`,
+  );
+}
+
+/**
+ * rental.expiring: 48h/24h renewal notice (docs/06 §rental.expiring).
+ * Sets the reminder flag atomically — at most ONE email per flag — and never
+ * charges anything. Email failure is logged, not fatal (flag already set;
+ * the in-app banner is driven by the same flags).
+ */
+async function handleRentalExpiring(
+  body: Record<string, unknown>,
+  _headerEventId: string | null,
+): Promise<void> {
+  const parsed = parseRentalWebhookEvent(body);
+  if (!parsed || parsed.event !== "rental.expiring") {
+    console.warn("[SMSPool Webhook] rental.expiring: malformed payload");
+    return;
+  }
+
+  const leadHours = expiringLeadHours(parsed);
+  if (leadHours !== 48 && leadHours !== 24) {
+    console.warn(
+      `[SMSPool Webhook] rental.expiring: unparseable lead time for ${parsed.rentalCode}`,
+    );
+    return;
+  }
+
+  const [rental] = await db
+    .select({
+      id: schema.rentals.id,
+      userId: schema.rentals.userId,
+      reminderSent48h: schema.rentals.reminderSent48h,
+      reminderSent24h: schema.rentals.reminderSent24h,
+    })
+    .from(schema.rentals)
+    .where(
+      and(
+        eq(schema.rentals.upstreamOrderId, parsed.rentalCode),
+        eq(schema.rentals.upstreamProvider, "smspool"),
+      ),
+    )
+    .limit(1);
+
+  if (!rental) {
+    console.log(`[SMSPool Webhook] rental.expiring: unknown rental_code ${parsed.rentalCode}`);
+    return;
+  }
+
+  const flagColumn =
+    leadHours === 48 ? schema.rentals.reminderSent48h : schema.rentals.reminderSent24h;
+  const alreadySent =
+    leadHours === 48 ? rental.reminderSent48h : rental.reminderSent24h;
+  if (alreadySent) {
+    // Flag already set (webhook retry or worker fired it first) — no second email.
+    return;
+  }
+
+  // Atomic flag transition: only the winner emails.
+  const updated = await db
+    .update(schema.rentals)
+    .set(
+      leadHours === 48
+        ? { reminderSent48h: true, updatedAt: new Date() }
+        : { reminderSent24h: true, updatedAt: new Date() },
+    )
+    .where(and(eq(schema.rentals.id, rental.id), eq(flagColumn, false)))
+    .returning({ id: schema.rentals.id });
+
+  if (updated.length === 0) return; // concurrent path already fired it
+
+  // At most one email per flag — the atomic transition above is the gate.
+  const ok = await sendRentalExpiryReminder(rental.userId, leadHours as 48 | 24);
+
+  console.log(
+    `[SMSPool Webhook] rental.expiring ${parsed.rentalCode}: ${leadHours}h reminder ${ok ? "emailed" : "not emailed (unverified/failed — logged)"}`,
+  );
+}
+
+/**
+ * rental.auto_extend: surprise auto-extension (we keep SMSPool's
+ * /rental/auto_extend OFF by default — docs/05). CHARGE NOTHING: the
+ * customer never consented to a silent renewal. Flag needs_reconcile +
+ * Sentry alert so Overwatch can review the rental's real expiry/charge.
+ */
+async function handleRentalAutoExtend(
+  body: Record<string, unknown>,
+  _headerEventId: string | null,
+): Promise<void> {
+  const parsed = parseRentalWebhookEvent(body);
+  if (!parsed || parsed.event !== "rental.auto_extend") {
+    console.warn("[SMSPool Webhook] rental.auto_extend: malformed payload");
+    return;
+  }
+
+  const [rental] = await db
+    .select({ id: schema.rentals.id, status: schema.rentals.status })
+    .from(schema.rentals)
+    .where(
+      and(
+        eq(schema.rentals.upstreamOrderId, parsed.rentalCode),
+        eq(schema.rentals.upstreamProvider, "smspool"),
+      ),
+    )
+    .limit(1);
+
+  if (!rental) {
+    console.log(`[SMSPool Webhook] rental.auto_extend: unknown rental_code ${parsed.rentalCode}`);
+    return;
+  }
+
+  // NEVER charge for an auto-extension. Flag + alert only.
+  await markRentalNeedsReconcile(rental.id);
+  Sentry.captureMessage(
+    `rental.auto_extend fired (${parsed.success ? "success" : "failed"}${parsed.reason ? `, reason=${parsed.reason}` : ""}) — rental ${rental.id}, NO charge applied`,
+    "warning",
+  );
+
+  console.warn(
+    `[SMSPool Webhook] rental.auto_extend ${parsed.rentalCode}: flagged needs_reconcile (no charge)`,
+  );
 }

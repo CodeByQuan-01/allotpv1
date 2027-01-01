@@ -5,6 +5,7 @@ import {
   bigint,
   timestamp,
   integer,
+  smallint,
   boolean,
   jsonb,
 } from "drizzle-orm/pg-core";
@@ -352,4 +353,81 @@ export const deposits = pgTable("deposits", {
     .defaultNow()
     .notNull(),
   expiresAt: timestamp("expiresAt", { mode: "date" }), // Checkout expiry (30 min from creation)
+});
+
+// --- Phase 4b: Long-term number rentals (docs/05 §"Long-Term Number Rentals") ---
+
+export const rentals = pgTable("rentals", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id),
+  status: text("status").notNull().default("pending"), // pending | active | expired | cancelled | refunded | needs_reconcile
+  // Product/provider mapping (INTERNAL — never expose on customer surfaces)
+  upstreamProvider: text("upstream_provider").notNull().default("smspool"), // smspool | herosms (future backup)
+  productId: text("product_id").notNull(),
+  productType: smallint("product_type").notNull().default(0), // 0 = non-extendable, 1 = extendable
+  serviceId: text("service_id"),
+  serviceName: text("service_name"),
+  upstreamOrderId: text("upstream_order_id"), // SMSPool rental_code (NULL until provisioned)
+  phoneNumber: text("phone_number"), // PII — mask/purge after 30-day retention TTL (TODO: purge job)
+  // Duration
+  days: integer("days").notNull(),
+  extendedDays: integer("extended_days").notNull().default(0),
+  // Customer pricing snapshot (immutable after creation — same contract as orders)
+  upstreamCurrency: text("upstream_currency").notNull().default("usd"),
+  upstreamCostMinor: bigint("upstream_cost_minor", { mode: "bigint" }).notNull(), // integer USD cents
+  fxRateMicroNgN: bigint("fx_rate_micro_ngn", { mode: "bigint" }).notNull(),
+  spreadBps: integer("spread_bps").notNull().default(1200),
+  pricingTier: text("pricing_tier").notNull(), // standard | premium
+  pricingRuleId: text("pricing_rule_id").references(() => pricingRules.id),
+  flatFeeKobo: bigint("flat_fee_kobo", { mode: "bigint" }).notNull(),
+  markupBps: integer("markup_bps").notNull(),
+  landedCostKobo: bigint("landed_cost_kobo", { mode: "bigint" }).notNull(),
+  chargedKobo: bigint("charged_kobo", { mode: "bigint" }).notNull(),
+  extensionChargedKobo: bigint("extension_charged_kobo", { mode: "bigint" })
+    .notNull()
+    .default(0n),
+  // In-flight extension intent (hold placed → captured/released). Not part
+  // of the immutable pricing snapshot; lets the worker reconcile a timed-out
+  // extension so a stranded hold can never leak.
+  pendingExtensionDays: integer("pending_extension_days").notNull().default(0),
+  pendingExtensionKobo: bigint("pending_extension_kobo", { mode: "bigint" })
+    .notNull()
+    .default(0n),
+  // Per-product refund metadata (MANDATORY — docs/05)
+  isRefundable: smallint("is_refundable").notNull().default(0), // 0 | 1
+  refundWithinHours: integer("refund_within_hours").notNull().default(0),
+  refundMinDays: integer("refund_min_days").notNull().default(0),
+  // Lifecycle
+  expiresAt: timestamp("expires_at", { mode: "date" }),
+  reminderSent48h: boolean("reminder_sent_48h").notNull().default(false),
+  reminderSent24h: boolean("reminder_sent_24h").notNull().default(false),
+  // Client idempotency (exact-once purchase replay)
+  idempotencyKey: text("idempotency_key"),
+  // Refund / reconciliation
+  refundedKobo: bigint("refunded_kobo", { mode: "bigint" }),
+  reasonCode: text("reason_code"), // user_canceled | provider_error | out_of_stock | price_guard_exceeded | ...
+  needsReconcile: boolean("needs_reconcile").notNull().default(false),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
+});
+
+// APPEND-ONLY (app convention — never UPDATE/DELETE stored rows).
+export const rentalMessages = pgTable("rental_messages", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  rentalId: uuid("rental_id")
+    .notNull()
+    .references(() => rentals.id),
+  upstreamMessageId: text("upstream_message_id").notNull().unique(), // SMSPool message ID or evt:<event_id>
+  rawSms: text("raw_sms").notNull(),
+  otpCode: text("otp_code"), // locally extracted via regex (nullable)
+  receivedAt: timestamp("received_at", { mode: "date" }).notNull(),
+  createdAt: timestamp("created_at", { mode: "date" })
+    .defaultNow()
+    .notNull(),
 });
